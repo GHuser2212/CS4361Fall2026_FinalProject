@@ -1,21 +1,131 @@
-<html>
+<!DOCTYPE html>
+<html lang="en">
 
 <head>
   <meta charset="UTF-8">
-  <title>CS 4361 Final Project</title>
-  <style>
-    body {
-      /* Remove the default padding and margin around the canvas */
-      padding: 0;
-      margin: 0;
-      /* Disable scrolling */
-      overflow: hidden;
-    }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OMNIFLOW // CS 4361 Final Project</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css" />
+
+  <!-- Papa Parse CDN for CSV ingestion -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 </head>
 
 <body>
+  <!-- Teammate's 3D WebGL Canvas -->
   <canvas id="webglcanvas"></canvas>
+
+  <!-- TOP FLOATING CONTROL BAR -->
+  <header id="top-bar" class="glass-panel">
+    <div class="brand-group">
+      <span class="brand-logo">OMNIFLOW<span class="accent-cyan">.GL</span></span>
+      <span id="data-status-badge" class="status-pill sim">● SIMULATED</span>
+      <span class="ticker-tag">NQ1! // E-MINI NASDAQ</span>
+    </div>
+
+    <div class="control-group">
+      <label class="ctrl-label">MODE</label>
+      <select id="mode-select" class="hud-select">
+        <option value="voxel">3D Voxel Depth</option>
+        <option value="candle">3D Candlesticks</option>
+        <option value="heatmap">Liquidity Heatmap</option>
+      </select>
+
+      <label class="ctrl-label">TF</label>
+      <div class="btn-group" id="tf-group">
+        <button class="hud-btn active" data-tf="1m">1M</button>
+        <button class="hud-btn" data-tf="5m">5M</button>
+        <button class="hud-btn" data-tf="15m">15M</button>
+      </div>
+
+      <label class="ctrl-label">CAM</label>
+      <div class="btn-group" id="cam-group">
+        <button class="hud-btn active" data-cam="iso">ISO</button>
+        <button class="hud-btn" data-cam="top">TOP</button>
+        <button class="hud-btn" data-cam="side">SIDE</button>
+      </div>
+    </div>
+
+    <div class="control-group">
+      <label class="toggle-chip">
+        <input type="checkbox" id="toggle-fvg" checked />
+        <span>FVG ZONES</span>
+      </label>
+      <label class="toggle-chip">
+        <input type="checkbox" id="toggle-grid" checked />
+        <span>GRID</span>
+      </label>
+      <button id="btn-reset-cam" class="hud-btn">RESET VIEW</button>
+      <label for="csv-upload" class="hud-btn primary-btn">LOAD CSV</label>
+      <input type="file" id="csv-upload" accept=".csv" hidden />
+    </div>
+  </header>
+
+  <!-- LEFT PANEL: SESSION STATS & COLOR LEGEND -->
+  <aside id="side-panel" class="glass-panel">
+    <div class="panel-header">01 // SESSION METRICS</div>
+    <div class="stats-grid">
+      <div class="stat-item">
+        <span class="stat-label">OPEN</span>
+        <span id="stat-open" class="stat-val">18,412.50</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">CLOSE</span>
+        <span id="stat-close" class="stat-val bull">18,488.25</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">HIGH</span>
+        <span id="stat-high" class="stat-val">18,510.00</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">LOW</span>
+        <span id="stat-low" class="stat-val">18,395.75</span>
+      </div>
+      <div class="stat-item full-width">
+        <span class="stat-label">TOTAL VOLUME</span>
+        <span id="stat-vol" class="stat-val accent-cyan">142,890</span>
+      </div>
+    </div>
+
+    <div class="panel-divider"></div>
+
+    <div class="panel-header">02 // VISUAL LEGEND</div>
+    <ul class="legend-list">
+      <li><span class="swatch bull-bg"></span> Bullish / Positive Delta</li>
+      <li><span class="swatch bear-bg"></span> Bearish / Negative Delta</li>
+      <li><span class="swatch fvg-bull-bg"></span> Bullish FVG Imbalance</li>
+      <li><span class="swatch fvg-bear-bg"></span> Bearish FVG Imbalance</li>
+      <li><span class="swatch liq-bg"></span> High Liquidity Cluster</li>
+    </ul>
+  </aside>
+
+  <!-- BOTTOM TIMELINE / PLAYBACK BAR -->
+  <footer id="bottom-bar" class="glass-panel">
+    <div class="playback-controls">
+      <button id="btn-play" class="hud-btn primary-btn">▶ PLAY</button>
+      <span id="playback-time" class="mono-readout">09:30:00 EST</span>
+    </div>
+    <input type="range" id="timeline-slider" min="0" max="100" value="100" />
+    <div class="system-status">
+      <span id="fps-counter" class="mono-readout">60 FPS</span>
+      <span class="divider">|</span>
+      <span id="voxel-count" class="mono-readout">0 VOXELS</span>
+    </div>
+  </footer>
+
+  <!-- FLOATING RAYCASTER TOOLTIP -->
+  <div id="tooltip" class="glass-panel hidden">
+    <div class="tooltip-header">
+      <span id="tt-time">09:45:00</span>
+      <span id="tt-delta" class="bull">+0.68 Δ</span>
+    </div>
+    <div class="tooltip-row"><span>PRICE</span><strong id="tt-price">18,462.50</strong></div>
+    <div class="tooltip-row"><span>VOLUME</span><strong id="tt-vol">1,420</strong></div>
+  </div>
+
+  <!-- Teammate's Existing Three.js Scripts -->
   <script src="js/WebGL.js"></script>
   <script type="module" src="js/three.module.js"></script>
   <script type="module" src="js/setup.js"></script>
@@ -25,6 +135,22 @@
   <script type="module" src="js/BufferGeometryUtils.js"></script>
   <script type="module" src="js/KeyboardState.js"></script> <!-- By Jerome Etienne: http://jetienne.com/ -->
   <script type="module" src="scene.js"></script>
+
+  <!-- Initialize HUD UI -->
+  <script type="module">
+    import { UIManager } from './src/ui/uiManager.js';
+    window.omniUI = new UIManager({
+      onFileUpload: (file) => console.log('Uploaded CSV:', file.name),
+      onModeChange: (mode) => console.log('Mode:', mode),
+      onTimeframeChange: (tf) => console.log('Timeframe:', tf),
+      onCameraPreset: (preset) => console.log('Camera:', preset),
+      onToggleFVG: (show) => console.log('Show FVG:', show),
+      onToggleGrid: (show) => console.log('Show Grid:', show),
+      onResetCamera: () => console.log('Reset Camera'),
+      onPlaybackToggle: (playing) => console.log('Playing:', playing),
+      onTimelineScrub: (pct) => console.log('Timeline %:', pct)
+    });
+  </script>
 </body>
 
 </html>
