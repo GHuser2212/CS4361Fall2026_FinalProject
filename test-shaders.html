@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OmniFlow shader test bench</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #05070d; overflow: hidden; }
+    canvas { display: block; }
+    #info { position: fixed; top: 8px; left: 8px; color: #9fb3c8; font: 12px monospace; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./js/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="info">Shader test bench &mdash; highlight id: <span id="hl">-1</span> (press H to cycle)</div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from './js/OrbitControls.js';
+    import { createVoxelMaterial } from './src/shaders/voxelShader.js';
+    import { createFVGMaterial } from './src/shaders/fvgShader.js';
+    import { detectFVGs } from './src/logic/fvgDetector.js';
+
+    const GRID = 10;
+    const COUNT = GRID * GRID;
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
+    camera.position.set(GRID * 0.5, GRID * 0.8, GRID * 1.4);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(GRID * 0.5, 0, GRID * 0.5);
+    controls.update();
+
+    // ---- Voxel terrain: 10x10 InstancedMesh with fake data ----
+    const voxelMat = createVoxelMaterial();
+    const geo = new THREE.BoxGeometry(0.9, 1, 0.9);
+    geo.translate(0, 0.5, 0); // pivot at base so Y-scale grows upward
+
+    const mesh = new THREE.InstancedMesh(geo, voxelMat, COUNT);
+    const normVolume = new Float32Array(COUNT);
+    const delta = new Float32Array(COUNT);
+    const instanceId = new Float32Array(COUNT);
+    const m = new THREE.Matrix4();
+
+    for (let i = 0; i < COUNT; i++) {
+      const x = i % GRID, z = Math.floor(i / GRID);
+      normVolume[i] = Math.random();
+      delta[i] = Math.random() * 2 - 1;
+      instanceId[i] = i;
+      const h = 0.2 + normVolume[i] * 4;
+      m.compose(
+        new THREE.Vector3(x, 0, z),
+        new THREE.Quaternion(),
+        new THREE.Vector3(1, h, 1)
+      );
+      mesh.setMatrixAt(i, m);
+    }
+    geo.setAttribute('aNormVolume', new THREE.InstancedBufferAttribute(normVolume, 1));
+    geo.setAttribute('aDelta', new THREE.InstancedBufferAttribute(delta, 1));
+    geo.setAttribute('aInstanceId', new THREE.InstancedBufferAttribute(instanceId, 1));
+    mesh.instanceMatrix.needsUpdate = true;
+    scene.add(mesh);
+
+    // ---- FVG boxes: hardcoded fakes (swap for detectFVGs(voxels) output later) ----
+    const fakeImbalances = [
+      { startX: 1, endX: 4, minPriceZ: 2, maxPriceZ: 5, heightY: 3, type: 'bullish' },
+      { startX: 5, endX: 8, minPriceZ: 5, maxPriceZ: 8, heightY: 3, type: 'bearish' }
+    ];
+    const fvgMats = [];
+    for (const g of fakeImbalances) {
+      const mat = createFVGMaterial(g.type);
+      fvgMats.push(mat);
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(g.endX - g.startX, g.heightY, g.maxPriceZ - g.minPriceZ),
+        mat
+      );
+      box.position.set((g.startX + g.endX) / 2, g.heightY / 2, (g.minPriceZ + g.maxPriceZ) / 2);
+      scene.add(box);
+    }
+    console.log('detectFVGs stub returned:', detectFVGs([]));
+
+    // ---- Hover-highlight test: H cycles uHighlightId ----
+    const hlLabel = document.getElementById('hl');
+    addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() !== 'h') return;
+      const next = voxelMat.uniforms.uHighlightId.value + 1;
+      voxelMat.uniforms.uHighlightId.value = next >= COUNT ? -1 : next;
+      hlLabel.textContent = voxelMat.uniforms.uHighlightId.value;
+    });
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    (function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      voxelMat.uniforms.uTime.value = t;
+      for (const mat of fvgMats) mat.uniforms.uTime.value = t;
+      controls.update();
+      renderer.render(scene, camera);
+    })();
+  </script>
+</body>
+</html>
