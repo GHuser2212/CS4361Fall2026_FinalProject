@@ -32,15 +32,17 @@
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
-    camera.position.set(GRID * 0.5, GRID * 0.8, GRID * 1.4);
+    camera.position.set(GRID * 0.9, GRID * 0.8, GRID * 1.3);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(GRID * 0.5, 0, GRID * 0.5);
+    controls.target.set(GRID * 0.5, GRID * 0.5, 2);
     controls.update();
 
     // ---- Voxel terrain: 10x10 InstancedMesh with fake data ----
     const voxelMat = createVoxelMaterial();
-    const geo = new THREE.BoxGeometry(0.9, 1, 0.9);
-    geo.translate(0, 0.5, 0); // pivot at base so Y-scale grows upward
+    // Matches Javier's bars: unit box, back face at z = 0, front tip at z = 1,
+    // scaled in Z by volume (so position.z in the shader is 0..1 along the bar).
+    const geo = new THREE.BoxGeometry(0.9, 0.9, 1);
+    geo.translate(0, 0, 0.5);
 
     const mesh = new THREE.InstancedMesh(geo, voxelMat, COUNT);
     const normVolume = new Float32Array(COUNT);
@@ -49,15 +51,15 @@
     const m = new THREE.Matrix4();
 
     for (let i = 0; i < COUNT; i++) {
-      const x = i % GRID, z = Math.floor(i / GRID);
+      const x = i % GRID, y = Math.floor(i / GRID); // x = time, y = price row
       normVolume[i] = Math.random();
       delta[i] = Math.random() * 2 - 1;
       instanceId[i] = i;
-      const h = 0.2 + normVolume[i] * 4;
+      const len = 0.2 + normVolume[i] * 4; // bar length along +Z = volume
       m.compose(
-        new THREE.Vector3(x, 0, z),
+        new THREE.Vector3(x, y, 0),
         new THREE.Quaternion(),
-        new THREE.Vector3(1, h, 1)
+        new THREE.Vector3(1, 1, len)
       );
       mesh.setMatrixAt(i, m);
     }
@@ -68,6 +70,8 @@
     scene.add(mesh);
 
     // ---- FVG boxes: hardcoded fakes (swap for detectFVGs(voxels) output later) ----
+    // In this test frame x = time, y = price, z = volume depth. minPriceZ/maxPriceZ are
+    // plotted on Y here; the real axis mapping is Javier's call in buildFVGs().
     const fakeImbalances = [
       { startX: 1, endX: 4, minPriceZ: 2, maxPriceZ: 5, heightY: 3, type: 'bullish' },
       { startX: 5, endX: 8, minPriceZ: 5, maxPriceZ: 8, heightY: 3, type: 'bearish' }
@@ -77,10 +81,10 @@
       const mat = createFVGMaterial(g.type);
       fvgMats.push(mat);
       const box = new THREE.Mesh(
-        new THREE.BoxGeometry(g.endX - g.startX, g.heightY, g.maxPriceZ - g.minPriceZ),
+        new THREE.BoxGeometry(g.endX - g.startX, g.maxPriceZ - g.minPriceZ, g.heightY),
         mat
       );
-      box.position.set((g.startX + g.endX) / 2, g.heightY / 2, (g.minPriceZ + g.maxPriceZ) / 2);
+      box.position.set((g.startX + g.endX) / 2, (g.minPriceZ + g.maxPriceZ) / 2, g.heightY / 2);
       scene.add(box);
     }
     console.log('detectFVGs stub returned:', detectFVGs([]));

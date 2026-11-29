@@ -19,10 +19,39 @@ export function createFVGMaterial(type = 'bullish') {
       uOpacity: { value: 0.35 }
     },
     vertexShader: /* glsl */ `
-      // TODO(Kai): vertex shader
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      varying vec2 vUv;
+
+      void main() {
+        vNormal = normalize(normalMatrix * normal);
+        vViewPos = (modelViewMatrix * vec4(position, 1.0)).xyz;
+
+        vUv = uv;
+
+        gl_Position = projectionMatrix * vec4(vViewPos, 1.0);
+      }
     `,
     fragmentShader: /* glsl */ `
-      // TODO(Kai): fragment shader (e.g. Fresnel glow / pulsing alpha)
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+
+      varying vec3 vNormal;
+      varying vec3 vViewPos;
+      varying vec2 vUv;
+
+      void main() {
+        vec3 V = normalize(-vViewPos);
+
+        float fres = pow(1.0 - abs(dot(normalize(vNormal), V)), 2.5);
+        float pulse = 0.8 + 0.2 * sin(uTime * 2.0);
+
+        float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
+        float edge = 1.0 - smoothstep(0.0, 0.04, edgeDist); // 1 on the border, 0 past ~4% in
+        float alpha = pulse * (uOpacity * (0.4 + fres) + edge * 0.6);
+        gl_FragColor = vec4(uColor * (1.0 + fres + edge), alpha);
+      }
     `
   });
 }

@@ -1,57 +1,88 @@
-// src/shaders/voxelShader.js
+// src/shaders/voxelShader.js  (SUGGESTED UPDATE for Kai, same interface as before)
 // Owner: Kai. Consumed by Javier's SceneManager.buildTerrain().
+//
+// What changed vs the current version:
+//  - Color comes from aDelta (green = buyers, red = sellers), matching the HUD legend.
+//    Height/length already shows volume, so color now carries new information.
+//  - Blinn-Phong lighting (A4): diffuse + a specular highlight from the half vector,
+//    so faces of a bar are distinguishable and edges catch light as the camera moves.
+//  - Bars brighten toward their front tip and with volume, so big nodes pop and bloom.
+//  - Hover is a bright white so it glows through the bloom pass.
+// Geometry note: Javier's bars are unit boxes with their back face at z = 0 and the
+// front at z = 1, scaled in Z by volume. So position.z is 0..1 along the bar.
 import * as THREE from 'three';
 
-/**
- * Per-instance attributes (set by Javier as InstancedBufferAttribute, 1 float each):
- *   aNormVolume  - 0..1, drives color (and Y-scale on the CPU side)
- *   aDelta       - -1..+1, sell/buy pressure
- *   aInstanceId  - matches voxel.id, compared against uHighlightId for hover
- * Built-ins available to ShaderMaterial: position, normal, instanceMatrix,
- * modelViewMatrix, projectionMatrix, modelMatrix (do NOT redeclare them).
- */
 export function createVoxelMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0.0 },
-      uColorLow: { value: new THREE.Color(0x1111ff) },  // cool blue
-      uColorHigh: { value: new THREE.Color(0xff1111) }, // hot red
-      uHighlightId: { value: -1.0 }                     // hovered voxel ID from Raycaster
+      uColorBull: { value: new THREE.Color(0x00ff9d) },    // HUD --bull
+      uColorBear: { value: new THREE.Color(0xff2a5f) },    // HUD --bear
+      uColorNeutral: { value: new THREE.Color(0x3a4a66) }, // balanced delta
+      uLightDir: { value: new THREE.Vector3(-0.45, 0.65, 0.6).normalize() },
+      uShininess: { value: 32.0 },
+      uHighlightId: { value: -1.0 }
     },
-    vertexShader: /* glsl */
-    `
+    vertexShader: /* glsl */ `
       attribute float aNormVolume;
       attribute float aDelta;
       attribute float aInstanceId;
 
+      uniform float uHighlightId;
+
       varying float vNormVolume;
       varying float vDelta;
       varying float vIsHovered;
-
-      uniform float uHighlightId;
+      varying float vAlong;   // 0 at the back wall, 1 at the bar's front tip
+      varying vec3 vNormal;   // world-space normal
+      varying vec3 vWorldPos;
 
       void main() {
         vNormVolume = aNormVolume;
         vDelta = aDelta;
         vIsHovered = (abs(aInstanceId - uHighlightId) < 0.5) ? 1.0 : 0.0;
+        vAlong = position.z;
+        // Boxes are axis-aligned with no rotation, so this is a valid normal transform
+        vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        vWorldPos = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
 
-        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
-        gl_Position = projectionMatrix * mvPosition;
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
       }
-
     `,
-    fragmentShader: /* glsl */
-    `
-      uniform vec3 uColorLow;
-      uniform vec3 uColorHigh;
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColorBull;
+      uniform vec3 uColorBear;
+      uniform vec3 uColorNeutral;
+      uniform vec3 uLightDir;
+      uniform float uShininess;
+
+      varying vec3 vWorldPos;
       varying float vNormVolume;
+      varying float vDelta;
       varying float vIsHovered;
+      varying float vAlong;
+      varying vec3 vNormal;
 
       void main() {
-        vec3 color = mix(uColorLow, uColorHigh, vNormVolume);
-        if (vIsHovered > 0.5) {
-          color = vec3(1.0, 1.0, 1.0);
-        }
+        float d = clamp(vDelta, -1.0, 1.0);
+        vec3 base = d >= 0.0
+          ? mix(uColorNeutral, uColorBull, smoothstep(0.0, 0.8, d))
+          : mix(uColorNeutral, uColorBear, smoothstep(0.0, 0.8, -d));
+
+        // Blinn-Phong: N.L diffuse plus specular from the half vector H = normalize(L + V)
+        vec3 N = normalize(vNormal);
+        vec3 L = uLightDir;
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 H = normalize(L + V);
+        float diffuse = 0.35 + 0.65 * max(dot(N, L), 0.0);
+        float spec = pow(max(dot(N, H), 0.0), uShininess);
+
+        float along = mix(0.35, 1.0, vAlong);              // darker at the wall, bright at the tip
+        float strength = 0.45 + 0.85 * vNormVolume;        // big volume = brighter
+
+        vec3 color = base * diffuse * along * strength + vec3(0.35) * spec;
+        if (vIsHovered > 0.5) color = vec3(1.6);           // >1 so bloom makes it glow
+
         gl_FragColor = vec4(color, 1.0);
       }
     `
