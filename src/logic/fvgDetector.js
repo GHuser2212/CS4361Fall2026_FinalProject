@@ -1,15 +1,43 @@
 // src/logic/fvgDetector.js
-// Owner: Kai. Called with marketData.voxels; result becomes marketData.imbalances.
+// Owner: Kai. Called with marketData.candles; result becomes marketData.imbalances.
 
 /**
- * Scans voxels and returns Fair Value Gaps.
- * @param {Array<{id:number,x:number,z:number,volume:number,normVolume:number,
- *                delta:number,price:number,timestamp:string}>} voxels
+ * Scans candles for Fair Value Gaps (3-candle rule: the gap between candle[i-1]
+ * and candle[i+1] that candle[i] jumped over).
+ * @param {Array<{x:number,open:number,high:number,low:number,close:number,
+ *                volume:number,delta:number,timestamp:string}>} candles
  * @returns {Array<{startX:number,endX:number,minPriceZ:number,maxPriceZ:number,
- *                  heightY:number,type:'bullish'|'bearish'}>}
+ *                  minPrice:number,maxPrice:number,heightY:number,
+ *                  type:'bullish'|'bearish',filledX:number|null}>}
  */
-export function detectFVGs(voxels) {
+export function detectFVGs(candles, minGap = 1.5) {
   const imbalances = [];
-  // TODO(Kai): FVG detection logic
+  
+  for (let i = 1; i < candles.length - 1; i++) {
+    const gap = { startX: i - 1, endX: i + 1, type: null, filledX: null };
+
+    if (candles[i - 1].high < candles[i + 1].low) {
+      if (candles[i + 1].low - candles[i - 1].high < minGap) {
+        continue;
+      }
+      gap.minPrice = candles[i - 1].high;
+      gap.maxPrice = candles[i + 1].low;
+      gap.type = 'bullish';
+    } else if (candles[i - 1].low > candles[i + 1].high) {
+      if (candles[i - 1].low - candles[i + 1].high < minGap) {
+        continue;
+      }
+      gap.minPrice = candles[i + 1].high;
+      gap.maxPrice = candles[i - 1].low;
+      gap.type = 'bearish';
+    } else {
+      continue;
+    }
+
+    gap.heightY = 0.3;
+
+    imbalances.push(gap);
+  }
+
   return imbalances;
 }
