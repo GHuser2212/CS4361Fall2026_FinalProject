@@ -36,6 +36,21 @@ export function detectFVGs(candles, minGap = 1.5) {
 
     gap.heightY = 0.3;
 
+    for (let j = i + 2; j < candles.length; j++) {
+      if (gap.type === 'bullish') {
+        if (candles[j].low <= gap.minPrice) {
+          gap.filledX = j;
+          break;
+        }
+      }
+      if (gap.type === 'bearish') {
+        if (candles[j].high >= gap.maxPrice) {
+          gap.filledX = j;
+          break;
+        }
+      }
+    }
+
     imbalances.push(gap);
   }
 

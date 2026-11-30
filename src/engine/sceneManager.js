@@ -167,7 +167,7 @@ export class SceneManager {
 
     this.buildTerrain(voxels, resetCamera);
     this._buildModeLayers(candles);
-    this.buildFVGs(agg.imbalances);
+    this.buildFVGs(detectFVGs(candles));
 
     this.revealCols = keepPct == null ? Math.min(this.revealCols, this.numCols) : (keepPct / 100) * this.numCols;
     this._lastRevealK = -1;
