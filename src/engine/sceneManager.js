@@ -22,6 +22,7 @@ import { UnrealBloomPass } from '../../js/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from '../../js/postprocessing/OutputPass.js';
 import { createVoxelMaterial } from '../shaders/voxelShader.js';
 import { createFVGMaterial } from '../shaders/fvgShader.js';
+import { detectFVGs } from '../logic/fvgDetector.js';
 import { aggregateTimeframe, TF_MINUTES } from './timeframe.js';
 import { deriveCandles, buildCandles, buildHeatmap, STANDOFF } from './layers.js';
 import { addProximityGlow, createOrb, createLaser } from './effects.js';
@@ -618,7 +619,7 @@ export class SceneManager {
       const yLo = g.minPrice != null ? this.priceToY(g.minPrice) : (g.minPriceZ - 0.5) * this.rowH;
       const yHi = g.maxPrice != null ? this.priceToY(g.maxPrice) : (g.maxPriceZ + 0.5) * this.rowH;
       const height = Math.max(0.05, yHi - yLo);
-      const depth = 0.6; // hugs the back wall like a shaded zone on a 2D chart
+      const depth = 0.1; // hugs the back wall like a shaded zone on a 2D chart
 
       // Unit width: _applyReveal() scales it as bars arrive during a replay
       const box = new THREE.Mesh(new THREE.BoxGeometry(1, height, depth), this._makeFVGMaterial(g.type));

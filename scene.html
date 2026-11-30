@@ -146,15 +146,17 @@
     import { UIManager } from './src/ui/uiManager.js';
     window.omniUI = new UIManager({
       onFileUpload: (file) => console.log('Uploaded CSV:', file.name),
-      onModeChange: (mode) => console.log('Mode:', mode),
+      onModeChange: (mode) => window.omniEngine?.setMode(mode),
       onTimeframeChange: (tf) => console.log('Timeframe:', tf),
       onCameraPreset: (preset) => console.log('Camera:', preset),
-      onToggleFVG: (show) => console.log('Show FVG:', show),
+      onToggleFVG: (show) => window.omniEngine?.toggleFVG(show),
       onToggleGrid: (show) => console.log('Show Grid:', show),
       onResetCamera: () => console.log('Reset Camera'),
       onPlaybackToggle: (playing) => console.log('Playing:', playing),
       onTimelineScrub: (pct) => console.log('Timeline %:', pct)
     });
+    // The engine starts in candle mode; make the dropdown show that instead of its first option
+    if (window.omniEngine) document.getElementById('mode-select').value = window.omniEngine.mode;
   </script>
 </body>
 

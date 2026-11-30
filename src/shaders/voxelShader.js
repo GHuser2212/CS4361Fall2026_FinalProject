@@ -21,7 +21,9 @@ export function createVoxelMaterial() {
       uColorNeutral: { value: new THREE.Color(0x3a4a66) }, // balanced delta
       uLightDir: { value: new THREE.Vector3(-0.45, 0.65, 0.6).normalize() },
       uShininess: { value: 32.0 },
-      uHighlightId: { value: -1.0 }
+      uHighlightId: { value: -1.0 },
+      uFadeColor: { value: new THREE.Color(0x05080f) },
+      uVolumeColor: { value: new THREE.Color(0x555555) },
     },
     vertexShader: /* glsl */ `
       attribute float aNormVolume;
@@ -36,6 +38,7 @@ export function createVoxelMaterial() {
       varying float vAlong;   // 0 at the back wall, 1 at the bar's front tip
       varying vec3 vNormal;   // world-space normal
       varying vec3 vWorldPos;
+      varying float vViewDepth;
 
       void main() {
         vNormVolume = aNormVolume;
@@ -46,6 +49,9 @@ export function createVoxelMaterial() {
         vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
         vWorldPos = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
 
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        vViewDepth = -mvPosition.z;
+
         gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
       }
     `,
@@ -55,6 +61,8 @@ export function createVoxelMaterial() {
       uniform vec3 uColorNeutral;
       uniform vec3 uLightDir;
       uniform float uShininess;
+      uniform vec3 uFadeColor;
+      uniform vec3 uVolumeColor;
 
       varying vec3 vWorldPos;
       varying float vNormVolume;
@@ -62,6 +70,7 @@ export function createVoxelMaterial() {
       varying float vIsHovered;
       varying float vAlong;
       varying vec3 vNormal;
+      varying float vViewDepth;
 
       void main() {
         float d = clamp(vDelta, -1.0, 1.0);
@@ -78,12 +87,27 @@ export function createVoxelMaterial() {
         float spec = pow(max(dot(N, H), 0.0), uShininess);
 
         float along = mix(0.35, 1.0, vAlong);              // darker at the wall, bright at the tip
-        float strength = 0.45 + 0.85 * vNormVolume;        // big volume = brighter
-
+        float strength = 0.45 + 1.2 * vNormVolume;        // big volume = brighter
+        
         vec3 color = base * diffuse * along * strength + vec3(0.35) * spec;
+
+        float rim = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0);
+        color += rim * 0.4 * base;
+
+        float tint = 0.35 + 0.65 * sqrt(vNormVolume);   // median bar keeps ~60% of its color
+        color = mix(uVolumeColor, color, tint);
+
+        float lum = dot(color, vec3(0.299, 0.587, 0.114));
+        color = max(mix(vec3(lum), color, 1.4), vec3(0.0));
+
+        float depthFade = 1.0 - 0.9 * smoothstep(50.0, 300.0, vViewDepth);
+        color = mix(uFadeColor, color, depthFade);
+        color = pow(max(color, vec3(0.0)), vec3(1.25));
+
         if (vIsHovered > 0.5) color = vec3(1.6);           // >1 so bloom makes it glow
 
         gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
       }
     `
   });

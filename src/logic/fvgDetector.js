@@ -14,7 +14,7 @@ export function detectFVGs(candles, minGap = 1.5) {
   const imbalances = [];
   
   for (let i = 1; i < candles.length - 1; i++) {
-    const gap = { startX: i - 1, endX: i + 1, type: null, filledX: null };
+    const gap = { startX: candles[i - 1].x, endX: candles[i + 1].x, type: null, filledX: null };
 
     if (candles[i - 1].high < candles[i + 1].low) {
       if (candles[i + 1].low - candles[i - 1].high < minGap) {
@@ -39,13 +39,13 @@ export function detectFVGs(candles, minGap = 1.5) {
     for (let j = i + 2; j < candles.length; j++) {
       if (gap.type === 'bullish') {
         if (candles[j].low <= gap.minPrice) {
-          gap.filledX = j;
+          gap.filledX = candles[j].x;
           break;
         }
       }
       if (gap.type === 'bearish') {
         if (candles[j].high >= gap.maxPrice) {
-          gap.filledX = j;
+          gap.filledX = candles[j].x;
           break;
         }
       }
