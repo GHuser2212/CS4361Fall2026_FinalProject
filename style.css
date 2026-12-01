@@ -237,3 +237,30 @@ body {
   margin-top: 3px;
 }
 .tooltip-row span { color: var(--text-muted); }
+
+/* Chart Navigation & Axis Scale Sliders */
+.scale-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.slider-label-row {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.slider-label-row strong {
+  color: var(--cyan);
+}
+.hud-slider {
+  width: 100%;
+  accent-color: var(--cyan);
+  cursor: pointer;
+}

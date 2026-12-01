@@ -18,13 +18,15 @@ export class UIManager {
       }
     });
 
-    // Visualization Mode
+    // Visualization Mode & Timeframe Dropdowns
     document.getElementById('mode-select').addEventListener('change', (e) => {
       this.cb.onModeChange?.(e.target.value);
     });
+    document.getElementById('tf-select').addEventListener('change', (e) => {
+      this.cb.onTimeframeChange?.(e.target.value);
+    });
 
-    // Timeframe & Camera Button Groups
-    this._bindButtonGroup('tf-group', 'tf', (val) => this.cb.onTimeframeChange?.(val));
+    // Camera Button Group
     this._bindButtonGroup('cam-group', 'cam', (val) => this.cb.onCameraPreset?.(val));
 
     // Toggles & Reset
@@ -62,6 +64,36 @@ export class UIManager {
 
     document.getElementById('timeline-slider').addEventListener('input', (e) => {
       this.cb.onTimelineScrub?.(Number(e.target.value));
+    });
+
+    // Chart Navigation & Axis Scale Sliders
+    document.getElementById('pan-slider')?.addEventListener('input', (e) => {
+      this.cb.onPanChange?.(Number(e.target.value));
+    });
+    document.getElementById('zoom-slider')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      document.getElementById('zoom-val').textContent = `${(1 / val).toFixed(1)}x`;
+      this.cb.onZoomChange?.(val);
+    });
+    document.getElementById('xscale-slider')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      document.getElementById('xscale-val').textContent = `${val.toFixed(1)}x`;
+      this.cb.onScaleChange?.(val, null);
+    });
+    document.getElementById('yscale-slider')?.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      document.getElementById('yscale-val').textContent = `${val.toFixed(1)}x`;
+      this.cb.onScaleChange?.(null, val);
+    });
+    document.getElementById('btn-reset-scale')?.addEventListener('click', () => {
+      document.getElementById('zoom-slider').value = 1;
+      document.getElementById('xscale-slider').value = 1;
+      document.getElementById('yscale-slider').value = 1;
+      document.getElementById('zoom-val').textContent = '1.0x';
+      document.getElementById('xscale-val').textContent = '1.0x';
+      document.getElementById('yscale-val').textContent = '1.0x';
+      this.cb.onScaleChange?.(1, 1);
+      this.cb.onZoomChange?.(1);
     });
   }
 

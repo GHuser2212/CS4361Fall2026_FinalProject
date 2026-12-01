@@ -2,7 +2,16 @@
 // Re-buckets 1-minute MarketData into 5m / 15m columns on the client, so the TF
 // buttons work without re-parsing the CSV. Same { voxels, imbalances } shape in and out.
 
-export const TF_MINUTES = { '1m': 1, '5m': 5, '15m': 15 };
+export const TF_MINUTES = {
+  '1m': 1,
+  '5m': 5,
+  '15m': 15,
+  '30m': 30,
+  '1h': 60,
+  '1d': 1440,
+  '1w': 10080,
+  '1mo': 43200
+};
 
 /**
  * @param {{voxels: Array, imbalances: Array}} data  1-minute data (voxel.x = minute index)

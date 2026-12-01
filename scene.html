@@ -39,11 +39,16 @@
       </select>
 
       <label class="ctrl-label">TF</label>
-      <div class="btn-group" id="tf-group">
-        <button class="hud-btn active" data-tf="1m">1M</button>
-        <button class="hud-btn" data-tf="5m">5M</button>
-        <button class="hud-btn" data-tf="15m">15M</button>
-      </div>
+      <select id="tf-select" class="hud-select">
+        <option value="1m">1M</option>
+        <option value="5m" selected>5M</option>
+        <option value="15m">15M</option>
+        <option value="30m">30M</option>
+        <option value="1h">1H</option>
+        <option value="1d">1D</option>
+        <option value="1w">1W</option>
+        <option value="1mo">1MO</option>
+      </select>
 
       <label class="ctrl-label">CAM</label>
       <div class="btn-group" id="cam-group">
@@ -73,7 +78,7 @@
     </div>
   </header>
 
-  <!-- LEFT PANEL: SESSION STATS & COLOR LEGEND -->
+  <!-- LEFT PANEL: SESSION STATS, LEGEND & SCALE CONTROLS -->
   <aside id="side-panel" class="glass-panel">
     <div class="panel-header">01 // SESSION METRICS</div>
     <div class="stats-grid">
@@ -109,6 +114,29 @@
       <li><span class="swatch fvg-bear-bg"></span> Bearish FVG Imbalance</li>
       <li><span class="swatch liq-bg"></span> High Liquidity Cluster</li>
     </ul>
+
+    <div class="panel-divider"></div>
+
+    <div class="panel-header">03 // VIEW & AXIS SCALE</div>
+    <div class="scale-controls">
+      <div class="slider-row">
+        <div class="slider-label-row"><span>HISTORY PAN</span><strong>◀ ▶</strong></div>
+        <input type="range" id="pan-slider" class="hud-slider" min="0" max="100" value="100" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-label-row"><span>ZOOM</span><strong id="zoom-val">1.0x</strong></div>
+        <input type="range" id="zoom-slider" class="hud-slider" min="0.25" max="2.5" step="0.05" value="1" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-label-row"><span>X-AXIS (WIDTH)</span><strong id="xscale-val">1.0x</strong></div>
+        <input type="range" id="xscale-slider" class="hud-slider" min="0.3" max="3.0" step="0.1" value="1" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-label-row"><span>Y-AXIS (HEIGHT)</span><strong id="yscale-val">1.0x</strong></div>
+        <input type="range" id="yscale-slider" class="hud-slider" min="0.3" max="4.0" step="0.1" value="1" />
+      </div>
+      <button id="btn-reset-scale" class="hud-btn" style="margin-top:4px;">RESET SCALES</button>
+    </div>
   </aside>
 
   <!-- BOTTOM TIMELINE / PLAYBACK BAR -->
@@ -172,7 +200,7 @@
       });
     }
 
-    // Helper: parse a standard TradingView OHLCV CSV export into MarketData
+    // Helper: parse a standard TradingView / Yahoo Finance OHLCV CSV export into MarketData
     function loadTradingViewCSV(file) {
       Papa.parse(file, {
         header: true,
@@ -187,7 +215,9 @@
             if (r.low < minP) minP = r.low;
             if (r.high > maxP) maxP = r.high;
           }
-          const rowStep = Math.max(0.25, (maxP - minP) / 50);
+          // Keep voxel count fast even for 2-week 1-minute CSVs
+          const targetRows = rows.length > 1500 ? 25 : 50;
+          const rowStep = Math.max(0.25, (maxP - minP) / targetRows);
 
           const candles = [];
           const rawVoxels = [];
@@ -239,13 +269,16 @@
       },
       onPlaybackToggle: (playing) => engine?.setPlaying(playing),
       onSpeedChange: (speed) => engine?.setPlaybackSpeed(speed),
-      onTimelineScrub: (pct) => engine?.setTimelineProgress(pct)
+      onTimelineScrub: (pct) => engine?.setTimelineProgress(pct),
+      onPanChange: (pct) => engine?.setPanProgress(pct),
+      onZoomChange: (mult) => engine?.setZoomLevel(mult),
+      onScaleChange: (sx, sy) => engine?.setAxisScale(sx, sy)
     });
 
     if (engine) {
       // Sync initial HUD states with engine defaults (candle mode, 5m timeframe)
       document.getElementById('mode-select').value = engine.mode;
-      window.omniUI.setActiveButton('tf-group', 'tf', engine.timeframe);
+      document.getElementById('tf-select').value = engine.timeframe;
       refreshStats();
 
       // Sync timeline slider & Play/Pause button when using Spacebar / Arrow keys
