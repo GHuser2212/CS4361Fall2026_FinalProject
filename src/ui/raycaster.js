@@ -1,10 +1,11 @@
 import * as THREE from '../../js/three.module.js';
 
 export class VoxelRaycaster {
-  constructor(camera, domElement, uiManager) {
+  constructor(camera, domElement, uiManager, onHover = null) {
     this.camera = camera;
     this.domElement = domElement;
     this.ui = uiManager;
+    this.onHover = onHover;
 
     this.raycaster = new THREE.Raycaster();
     this.mouse = new THREE.Vector2(-999, -999);
@@ -18,10 +19,12 @@ export class VoxelRaycaster {
     this.domElement.addEventListener('pointermove', this._onPointerMove);
   }
 
-  // Called in scene.js once Javier builds the InstancedMesh and Wahid loads data
   setTarget(instancedMesh, voxelsArray) {
     this.voxelMesh = instancedMesh;
     this.voxelsData = voxelsArray;
+    this.lastHoveredId = -1;
+    this.ui.hideTooltip();
+    this.onHover?.(-1);
   }
 
   _onPointerMove(event) {
@@ -29,12 +32,10 @@ export class VoxelRaycaster {
     this.screenPos.x = event.clientX;
     this.screenPos.y = event.clientY;
 
-    // Convert mouse position to Normalized Device Coordinates (-1 to +1)
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   }
 
-  // Called every frame inside scene.js animate() loop
   update() {
     if (!this.voxelMesh || !this.voxelsData.length) return;
 
@@ -47,16 +48,19 @@ export class VoxelRaycaster {
 
       if (voxel) {
         this.ui.showTooltip(this.screenPos.x, this.screenPos.y, voxel);
-        this._setShaderHighlight(id);
-        this.lastHoveredId = id;
+        if (id !== this.lastHoveredId) {
+          this._setShaderHighlight(id);
+          this.onHover?.(id);
+          this.lastHoveredId = id;
+        }
         return;
       }
     }
 
-    // Nothing hovered: hide tooltip & clear highlight
     if (this.lastHoveredId !== -1) {
       this.ui.hideTooltip();
       this._setShaderHighlight(-1);
+      this.onHover?.(-1);
       this.lastHoveredId = -1;
     }
   }

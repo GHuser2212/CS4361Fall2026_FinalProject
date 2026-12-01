@@ -48,6 +48,7 @@
       <label class="ctrl-label">CAM</label>
       <div class="btn-group" id="cam-group">
         <button class="hud-btn active" data-cam="iso">ISO</button>
+        <button class="hud-btn" data-cam="front">FRONT</button>
         <button class="hud-btn" data-cam="top">TOP</button>
         <button class="hud-btn" data-cam="side">SIDE</button>
       </div>
@@ -61,6 +62,10 @@
       <label class="toggle-chip">
         <input type="checkbox" id="toggle-grid" checked />
         <span>GRID</span>
+      </label>
+      <label class="toggle-chip">
+        <input type="checkbox" id="toggle-bloom" checked />
+        <span>BLOOM</span>
       </label>
       <button id="btn-reset-cam" class="hud-btn">RESET VIEW</button>
       <label for="csv-upload" class="hud-btn primary-btn">LOAD CSV</label>
@@ -110,6 +115,7 @@
   <footer id="bottom-bar" class="glass-panel">
     <div class="playback-controls">
       <button id="btn-play" class="hud-btn primary-btn">▶ PLAY</button>
+      <button id="btn-speed" class="hud-btn">1X</button>
       <span id="playback-time" class="mono-readout">09:30:00 EST</span>
     </div>
     <input type="range" id="timeline-slider" min="0" max="100" value="100" />
@@ -141,32 +147,138 @@
   <script type="module" src="js/KeyboardState.js"></script> <!-- By Jerome Etienne: http://jetienne.com/ -->
   <script type="module" src="scene.js"></script>
 
-  <!-- Initialize HUD UI -->
+  <!-- Initialize HUD UI & Wire to Engine -->
   <script type="module">
     import { UIManager } from './src/ui/uiManager.js';
     import { VoxelRaycaster } from './src/ui/raycaster.js';
-    window.omniUI = new UIManager({
-      onFileUpload: (file) => console.log('Uploaded CSV:', file.name),
-      onModeChange: (mode) => window.omniEngine?.setMode(mode),
-      onTimeframeChange: (tf) => console.log('Timeframe:', tf),
-      onCameraPreset: (preset) => console.log('Camera:', preset),
-      onToggleFVG: (show) => window.omniEngine?.toggleFVG(show),
-      onToggleGrid: (show) => console.log('Show Grid:', show),
-      onResetCamera: () => console.log('Reset Camera'),
-      onPlaybackToggle: (playing) => console.log('Playing:', playing),
-      onTimelineScrub: (pct) => console.log('Timeline %:', pct)
-    });
-    // The engine starts in candle mode; make the dropdown show that instead of its first option
-    if (window.omniEngine) document.getElementById('mode-select').value = window.omniEngine.mode;
 
-    // Hover tooltip + shader highlight. The engine says which mesh to pick for the current mode.
     const engine = window.omniEngine;
+
+    // Helper: compute live session metrics from the engine's loaded candles/voxels
+    function refreshStats() {
+      if (!engine || !engine.candles?.length) return;
+      const c = engine.candles;
+      const open = c[0].open;
+      const close = c[c.length - 1].close;
+      let high = -Infinity, low = Infinity, totalVolume = 0;
+      for (const bar of c) {
+        if (bar.high > high) high = bar.high;
+        if (bar.low < low) low = bar.low;
+        totalVolume += bar.volume;
+      }
+      window.omniUI.updateStats({
+        open, close, high, low, totalVolume,
+        voxelCount: engine.voxels?.length || 0
+      });
+    }
+
+    // Helper: parse a standard TradingView OHLCV CSV export into MarketData
+    function loadTradingViewCSV(file) {
+      Papa.parse(file, {
+        header: true,
+        dynamicTyping: true,
+        skipEmptyLines: true,
+        complete: (results) => {
+          const rows = results.data.filter(r => r.open != null && r.close != null);
+          if (!rows.length) return alert('CSV missing OHLC columns (open, high, low, close).');
+
+          let minP = Infinity, maxP = -Infinity;
+          for (const r of rows) {
+            if (r.low < minP) minP = r.low;
+            if (r.high > maxP) maxP = r.high;
+          }
+          const rowStep = Math.max(0.25, (maxP - minP) / 50);
+
+          const candles = [];
+          const rawVoxels = [];
+          rows.forEach((r, x) => {
+            const vol = Number(r.Volume ?? r.volume ?? 100);
+            const range = Math.max(0.01, r.high - r.low);
+            const delta = Math.max(-1, Math.min(1, ((r.close - r.open) / range) * 1.2));
+            const rawTime = String(r.time ?? r.Date ?? r.timestamp ?? `09:${String(x % 60).padStart(2, '0')}:00`);
+            const tsMatch = rawTime.match(/\d{2}:\d{2}(:\d{2})?/);
+            const timestamp = tsMatch ? tsMatch[0] : rawTime.slice(-8);
+
+            candles.push({ x, open: r.open, high: r.high, low: r.low, close: r.close, volume: vol, delta, timestamp });
+
+            const rLo = Math.floor((r.low - minP) / rowStep);
+            const rHi = Math.max(rLo, Math.ceil((r.high - minP) / rowStep));
+            const count = rHi - rLo + 1;
+            for (let z = rLo; z <= rHi; z++) {
+              rawVoxels.push({
+                x, z,
+                volume: Math.round(vol / count),
+                delta,
+                price: minP + z * rowStep,
+                timestamp
+              });
+            }
+          });
+
+          const maxV = Math.max(...rawVoxels.map(v => v.volume), 1);
+          const voxels = rawVoxels.map((v, id) => ({ ...v, id, normVolume: v.volume / maxV }));
+
+          engine.loadMarketData({ candles, voxels, imbalances: [] });
+          refreshStats();
+        }
+      });
+    }
+
+    // Wire all HUD controls directly to SceneManager
+    window.omniUI = new UIManager({
+      onFileUpload: (file) => loadTradingViewCSV(file),
+      onModeChange: (mode) => engine?.setMode(mode),
+      onTimeframeChange: (tf) => { engine?.setTimeframe(tf); refreshStats(); },
+      onCameraPreset: (preset) => engine?.setCameraPreset(preset),
+      onToggleFVG: (show) => engine?.toggleFVG(show),
+      onToggleGrid: (show) => engine?.toggleGrid(show),
+      onToggleBloom: (enabled) => engine?.setBloom(enabled),
+      onResetCamera: () => {
+        engine?.resetCamera();
+        window.omniUI.setActiveButton('cam-group', 'cam', 'iso');
+      },
+      onPlaybackToggle: (playing) => engine?.setPlaying(playing),
+      onSpeedChange: (speed) => engine?.setPlaybackSpeed(speed),
+      onTimelineScrub: (pct) => engine?.setTimelineProgress(pct)
+    });
+
     if (engine) {
-      const raycaster = new VoxelRaycaster(engine.camera, engine.canvas, window.omniUI);
+      // Sync initial HUD states with engine defaults (candle mode, 5m timeframe)
+      document.getElementById('mode-select').value = engine.mode;
+      window.omniUI.setActiveButton('tf-group', 'tf', engine.timeframe);
+      refreshStats();
+
+      // Sync timeline slider & Play/Pause button when using Spacebar / Arrow keys
+      engine.onProgress((pct, ts) => window.omniUI.setTimelineUI(pct, ts));
+      engine.onPlayStateChange((playing) => window.omniUI.setPlayingUI(playing));
+
+      // Hover tooltip + shader highlight + A3 measuring laser
+      const raycaster = new VoxelRaycaster(
+        engine.camera,
+        engine.canvas,
+        window.omniUI,
+        (hoveredId) => engine.setMeasureTarget(hoveredId)
+      );
       const target = engine.getRaycastTarget();
       raycaster.setTarget(target.mesh, target.records);
-      engine.onRebuild((mesh, records) => raycaster.setTarget(mesh, records));
-      engine.onUpdate(() => raycaster.update());
+      engine.onRebuild((mesh, records) => {
+        raycaster.setTarget(mesh, records);
+        refreshStats();
+      });
+
+      // Live FPS counter + Raycaster loop
+      let frames = 0, fpsTimer = 0;
+      engine.onUpdate((dt) => {
+        raycaster.update();
+        frames++;
+        fpsTimer += dt;
+        if (fpsTimer >= 0.5) {
+          window.omniUI.setFPS(frames / fpsTimer);
+          frames = 0;
+          fpsTimer = 0;
+        }
+      });
+
       window.omniRaycaster = raycaster;
     }
   </script>

@@ -2,6 +2,8 @@ export class UIManager {
   constructor(callbacks = {}) {
     this.cb = callbacks;
     this.isPlaying = false;
+    this.speeds = [1, 2, 4];
+    this.speedIdx = 0;
     this.tooltip = document.getElementById('tooltip');
     this._bindEvents();
   }
@@ -32,17 +34,31 @@ export class UIManager {
     document.getElementById('toggle-grid').addEventListener('change', (e) => {
       this.cb.onToggleGrid?.(e.target.checked);
     });
+    const bloomToggle = document.getElementById('toggle-bloom');
+    if (bloomToggle) {
+      bloomToggle.addEventListener('change', (e) => {
+        this.cb.onToggleBloom?.(e.target.checked);
+      });
+    }
     document.getElementById('btn-reset-cam').addEventListener('click', () => {
       this.cb.onResetCamera?.();
     });
 
-    // Playback & Timeline
-    const playBtn = document.getElementById('btn-play');
-    playBtn.addEventListener('click', () => {
-      this.isPlaying = !this.isPlaying;
-      playBtn.textContent = this.isPlaying ? '❚❚ PAUSE' : '▶ PLAY';
+    // Playback, Speed & Timeline
+    document.getElementById('btn-play').addEventListener('click', () => {
+      this.setPlayingUI(!this.isPlaying);
       this.cb.onPlaybackToggle?.(this.isPlaying);
     });
+
+    const speedBtn = document.getElementById('btn-speed');
+    if (speedBtn) {
+      speedBtn.addEventListener('click', () => {
+        this.speedIdx = (this.speedIdx + 1) % this.speeds.length;
+        const speed = this.speeds[this.speedIdx];
+        speedBtn.textContent = `${speed}X`;
+        this.cb.onSpeedChange?.(speed);
+      });
+    }
 
     document.getElementById('timeline-slider').addEventListener('input', (e) => {
       this.cb.onTimelineScrub?.(Number(e.target.value));
@@ -60,6 +76,33 @@ export class UIManager {
     });
   }
 
+  setActiveButton(groupId, dataAttr, value) {
+    const group = document.getElementById(groupId);
+    if (!group) return;
+    group.querySelectorAll('button').forEach((b) => {
+      b.classList.toggle('active', b.dataset[dataAttr] === value);
+    });
+  }
+
+  setPlayingUI(playing) {
+    this.isPlaying = !!playing;
+    const playBtn = document.getElementById('btn-play');
+    if (playBtn) playBtn.textContent = this.isPlaying ? '❚❚ PAUSE' : '▶ PLAY';
+  }
+
+  setTimelineUI(pct, timestamp) {
+    const slider = document.getElementById('timeline-slider');
+    if (slider) slider.value = Math.round(pct);
+    if (timestamp) {
+      document.getElementById('playback-time').textContent = `${timestamp} EST`;
+    }
+  }
+
+  setFPS(fps) {
+    const el = document.getElementById('fps-counter');
+    if (el) el.textContent = `${Math.round(fps)} FPS`;
+  }
+
   setDataStatus(label, isLoaded = false) {
     const badge = document.getElementById('data-status-badge');
     badge.textContent = `● ${label}`;
@@ -67,13 +110,13 @@ export class UIManager {
   }
 
   updateStats({ open, close, high, low, totalVolume, voxelCount }) {
-    document.getElementById('stat-open').textContent = open.toLocaleString();
+    document.getElementById('stat-open').textContent = open.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const closeEl = document.getElementById('stat-close');
-    closeEl.textContent = close.toLocaleString();
+    closeEl.textContent = close.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     closeEl.className = `stat-val ${close >= open ? 'bull' : 'bear'}`;
-    document.getElementById('stat-high').textContent = high.toLocaleString();
-    document.getElementById('stat-low').textContent = low.toLocaleString();
-    document.getElementById('stat-vol').textContent = totalVolume.toLocaleString();
+    document.getElementById('stat-high').textContent = high.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('stat-low').textContent = low.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('stat-vol').textContent = Math.round(totalVolume).toLocaleString();
     if (voxelCount !== undefined) {
       document.getElementById('voxel-count').textContent = `${voxelCount.toLocaleString()} VOXELS`;
     }
@@ -87,7 +130,7 @@ export class UIManager {
     deltaEl.textContent = `${voxel.delta >= 0 ? '+' : ''}${voxel.delta.toFixed(2)} Δ`;
     deltaEl.className = voxel.delta >= 0 ? 'bull' : 'bear';
     document.getElementById('tt-price').textContent = voxel.price.toFixed(2);
-    document.getElementById('tt-vol').textContent = voxel.volume.toLocaleString();
+    document.getElementById('tt-vol').textContent = Math.round(voxel.volume).toLocaleString();
     this.tooltip.classList.remove('hidden');
   }
 
