@@ -60,7 +60,7 @@ export function createFVGMaterial(type = 'bullish') {
 
         alpha = mix(0.0, alpha, smoothstep(-0.5, 0.5, vLocalX));
 
-        float t = (vWorld.x + vWorld.y) * 0.5 - uTime * 0.05;
+        float t = (vWorld.x + vWorld.y) * 0.5 - uTime * 0.2;
         float line = 1.0 - smoothstep(0.0, 0.05, abs(fract(t) - 0.5));
         alpha += line * 0.5;
 

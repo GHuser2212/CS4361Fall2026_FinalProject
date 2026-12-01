@@ -1099,6 +1099,11 @@ export class SceneManager {
 
   _setupBloom() {
     this.composer = new EffectComposer(this.renderer);
+    
+    // MSAA
+    this.composer.renderTarget1.samples = 4;
+    this.composer.renderTarget2.samples = 4;
+
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     // strength, radius, threshold: subtle, only the brightest bars and the hover glow
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.3, 0.4, 0.85);

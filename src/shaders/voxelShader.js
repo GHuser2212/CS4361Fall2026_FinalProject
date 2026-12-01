@@ -35,19 +35,20 @@ export function createVoxelMaterial() {
       varying float vNormVolume;
       varying float vDelta;
       varying float vIsHovered;
-      varying float vAlong;   // 0 at the back wall, 1 at the bar's front tip
-      varying vec3 vNormal;   // world-space normal
+      varying float vAlong;
+      varying vec3 vNormal;
       varying vec3 vWorldPos;
       varying float vViewDepth;
+      varying vec2 vUv;
 
       void main() {
         vNormVolume = aNormVolume;
         vDelta = aDelta;
         vIsHovered = (abs(aInstanceId - uHighlightId) < 0.5) ? 1.0 : 0.0;
         vAlong = position.z;
-        // Boxes are axis-aligned with no rotation, so this is a valid normal transform
         vNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
         vWorldPos = (modelMatrix * instanceMatrix * vec4(position, 1.0)).xyz;
+        vUv = uv;
 
         vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         vViewDepth = -mvPosition.z;
@@ -71,6 +72,7 @@ export function createVoxelMaterial() {
       varying float vAlong;
       varying vec3 vNormal;
       varying float vViewDepth;
+      varying vec2 vUv;
 
       void main() {
         float d = clamp(vDelta, -1.0, 1.0);
@@ -78,7 +80,7 @@ export function createVoxelMaterial() {
           ? mix(uColorNeutral, uColorBull, smoothstep(0.0, 0.8, d))
           : mix(uColorNeutral, uColorBear, smoothstep(0.0, 0.8, -d));
 
-        // Blinn-Phong: N.L diffuse plus specular from the half vector H = normalize(L + V)
+        // Blinn-Phong
         vec3 N = normalize(vNormal);
         vec3 L = uLightDir;
         vec3 V = normalize(cameraPosition - vWorldPos);
@@ -86,15 +88,15 @@ export function createVoxelMaterial() {
         float diffuse = 0.35 + 0.65 * max(dot(N, L), 0.0);
         float spec = pow(max(dot(N, H), 0.0), uShininess);
 
-        float along = mix(0.35, 1.0, vAlong);              // darker at the wall, bright at the tip
-        float strength = 0.45 + 1.2 * vNormVolume;        // big volume = brighter
+        float along = mix(0.35, 1.0, vAlong);
+        float strength = 0.45 + 1.2 * vNormVolume;
         
         vec3 color = base * diffuse * along * strength + vec3(0.35) * spec;
 
         float rim = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0);
         color += rim * 0.4 * base;
 
-        float tint = 0.35 + 0.65 * sqrt(vNormVolume);   // median bar keeps ~60% of its color
+        float tint = 0.35 + 0.65 * sqrt(vNormVolume);
         color = mix(uVolumeColor, color, tint);
 
         float lum = dot(color, vec3(0.299, 0.587, 0.114));
@@ -104,8 +106,13 @@ export function createVoxelMaterial() {
         color = mix(uFadeColor, color, depthFade);
         color = pow(max(color, vec3(0.0)), vec3(1.25));
 
-        if (vIsHovered > 0.5) color = vec3(1.6);           // >1 so bloom makes it glow
+        float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
+        float edge = 1.0 - smoothstep(0.0, max(1.5 * fwidth(edgeDist), 1e-5), edgeDist);
+        color = mix(color, base * 1.6, edge * 0.7);
 
+        if (vIsHovered > 0.5) color = vec3(1.6);
+
+        color *= 0.8 + 0.4 * vUv.y;
         gl_FragColor = vec4(color, 1.0);
         #include <colorspace_fragment>
       }

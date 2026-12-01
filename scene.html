@@ -144,6 +144,7 @@
   <!-- Initialize HUD UI -->
   <script type="module">
     import { UIManager } from './src/ui/uiManager.js';
+    import { VoxelRaycaster } from './src/ui/raycaster.js';
     window.omniUI = new UIManager({
       onFileUpload: (file) => console.log('Uploaded CSV:', file.name),
       onModeChange: (mode) => window.omniEngine?.setMode(mode),
@@ -157,6 +158,17 @@
     });
     // The engine starts in candle mode; make the dropdown show that instead of its first option
     if (window.omniEngine) document.getElementById('mode-select').value = window.omniEngine.mode;
+
+    // Hover tooltip + shader highlight. The engine says which mesh to pick for the current mode.
+    const engine = window.omniEngine;
+    if (engine) {
+      const raycaster = new VoxelRaycaster(engine.camera, engine.canvas, window.omniUI);
+      const target = engine.getRaycastTarget();
+      raycaster.setTarget(target.mesh, target.records);
+      engine.onRebuild((mesh, records) => raycaster.setTarget(mesh, records));
+      engine.onUpdate(() => raycaster.update());
+      window.omniRaycaster = raycaster;
+    }
   </script>
 </body>
 
