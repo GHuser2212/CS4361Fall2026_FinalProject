@@ -424,9 +424,14 @@ export class SceneManager {
   //   Left / Right = step one bar back / forward (hold to repeat), Shift = 5 bars at a time,
   //   Space = play / pause. Steps use keydown events so quick taps are never missed;
   //   KeyboardState is polled for the Shift modifier.
+  // True while a HUD input/dropdown has focus, so keys aren't also used as camera/replay controls
+  _typing() {
+    return ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+  }
+
   _setupKeyboard() {
     this.keyboard = new THREEx.KeyboardState();
-    const typing = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+    const typing = () => this._typing();
     window.addEventListener('keydown', (e) => {
       if (typing() || !this.numCols) return;
       if (e.code === 'Space') {
@@ -533,6 +538,7 @@ export class SceneManager {
 
     const material = createVoxelMaterial();
     const mesh = new THREE.InstancedMesh(geometry, material, count);
+    mesh.castShadow = true;
 
     const aNormVolume = new Float32Array(count);
     const aDelta = new Float32Array(count);
@@ -808,6 +814,20 @@ export class SceneManager {
 
     this._stepCameraTween(dt);
     this._stepPlayback(dt);
+
+    const k = this.keyboard;
+    const dx = (k.pressed('d') ? 1 : 0) - (k.pressed('a') ? 1 : 0);   // time
+    const dy = (k.pressed('w') ? 1 : 0) - (k.pressed('s') ? 1 : 0);   // price
+    const dz = (k.pressed('e') ? 1 : 0) - (k.pressed('q') ? 1 : 0);   // depth
+    if ((dx || dy || dz) && !this._typing()) {
+      this._tween = null;                                              // cancel a camera-preset tween
+      const dist = this.camera.position.distanceTo(this.controls.target);
+      const step = dist * 0.2 * dt * (k.pressed('shift') ? 3 : 1);
+      const move = new THREE.Vector3(dx, dy, dz).multiplyScalar(step);
+      this.camera.position.add(move);
+      this.controls.target.add(move);                                  // keep the orbit pivot with it
+    }
+
     this.controls.update();
     if (this.orb.group.visible) this.orb.group.getWorldPosition(this._prox.uOrbPos.value);
     else this._prox.uOrbPos.value.set(1e6, 1e6, 1e6);

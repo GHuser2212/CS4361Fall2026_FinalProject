@@ -102,13 +102,13 @@ export function createVoxelMaterial() {
         float lum = dot(color, vec3(0.299, 0.587, 0.114));
         color = max(mix(vec3(lum), color, 1.4), vec3(0.0));
 
-        float depthFade = 1.0 - 0.9 * smoothstep(50.0, 300.0, vViewDepth);
-        color = mix(uFadeColor, color, depthFade);
-        color = pow(max(color, vec3(0.0)), vec3(1.25));
-
         float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
         float edge = 1.0 - smoothstep(0.0, max(1.5 * fwidth(edgeDist), 1e-5), edgeDist);
-        color = mix(color, base * 1.6, edge * 0.7);
+        color = mix(color, base * 1.6, edge * 1.0);
+
+        float depthFade = 1.0 - 0.95 * smoothstep(50.0, 800.0, vViewDepth);
+        color = mix(uFadeColor, color, depthFade);
+        color = pow(max(color, vec3(0.0)), vec3(1.25));
 
         if (vIsHovered > 0.5) color = vec3(1.6);
 
