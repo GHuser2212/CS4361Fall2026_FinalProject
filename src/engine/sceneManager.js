@@ -102,6 +102,7 @@ export class SceneManager {
     this.bounds = { center: new THREE.Vector3(), size: new THREE.Vector3(40, 30, MAX_DEPTH) };
 
     this._tween = null;
+    this._targetScale = new THREE.Vector2(1, 1);
     this._updateCallbacks = [];
     this.clock = new THREE.Clock();
 
@@ -698,9 +699,9 @@ export class SceneManager {
    * TradingView-style X (width) and Y (height) stretching without rebuilding meshes.
    */
   setAxisScale(scaleX, scaleY) {
-    if (scaleX != null) this.dataRoot.scale.x = scaleX;
-    if (scaleY != null) this.dataRoot.scale.y = scaleY;
-  }
+if (scaleX != null) this._targetScale.x = scaleX;
+if (scaleY != null) this._targetScale.y = scaleY;
+}
 
   _followFit(k) {
     const win = Math.min(this.numCols, FOLLOW_COLS);
@@ -752,7 +753,9 @@ export class SceneManager {
 
     this._stepCameraTween(dt);
     this._stepPlayback(dt);
-
+    const ease = 1 - Math.exp(-7 * dt);
+    this.dataRoot.scale.x += (this._targetScale.x - this.dataRoot.scale.x) * ease;
+    this.dataRoot.scale.y += (this._targetScale.y - this.dataRoot.scale.y) * ease;
     const k = this.keyboard;
     const dx = (k.pressed('d') ? 1 : 0) - (k.pressed('a') ? 1 : 0);
     const dy = (k.pressed('w') ? 1 : 0) - (k.pressed('s') ? 1 : 0);
