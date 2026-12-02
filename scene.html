@@ -9,17 +9,14 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./style.css" />
 
-  <!-- Lets Kai's shader files use `import ... from 'three'` and still load the local file -->
   <script type="importmap">
     { "imports": { "three": "./js/three.module.js" } }
   </script>
 
-  <!-- Papa Parse CDN for CSV ingestion -->
   <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
 </head>
 
 <body>
-  <!-- Teammate's 3D WebGL Canvas -->
   <canvas id="webglcanvas"></canvas>
 
   <!-- TOP FLOATING CONTROL BAR -->
@@ -27,7 +24,7 @@
     <div class="brand-group">
       <span class="brand-logo">OMNIFLOW<span class="accent-cyan">.GL</span></span>
       <span id="data-status-badge" class="status-pill sim">● SIMULATED</span>
-      <span id="ticker-tag" class="ticker-tag">NQ1! // E-MINI NASDAQ</span>
+      <span id="ticker-tag" class="ticker-tag">NQ1! // NY OPEN VOLATILITY</span>
     </div>
 
     <div class="control-group">
@@ -62,7 +59,11 @@
     <div class="control-group">
       <label class="toggle-chip">
         <input type="checkbox" id="toggle-fvg" checked />
-        <span>FVG ZONES</span>
+        <span>FVG</span>
+      </label>
+      <label class="toggle-chip">
+        <input type="checkbox" id="toggle-vwap" checked />
+        <span>VWAP</span>
       </label>
       <label class="toggle-chip">
         <input type="checkbox" id="toggle-grid" checked />
@@ -72,7 +73,16 @@
         <input type="checkbox" id="toggle-bloom" checked />
         <span>BLOOM</span>
       </label>
-      <button id="btn-reset-cam" class="hud-btn">RESET VIEW</button>
+
+      <button id="btn-cinematic" class="hud-btn">✦ CINEMATIC</button>
+      <button id="btn-reset-cam" class="hud-btn">RESET</button>
+
+      <select id="preset-select" class="hud-select" title="Switch built-in market dataset">
+        <option value="nq_volatile">NQ1! Volatile</option>
+        <option value="es_trend">ES1! Trend</option>
+        <option value="nq_sweep">NQ1! Sweep</option>
+      </select>
+
       <label for="csv-upload" class="hud-btn primary-btn">LOAD CSV</label>
       <input type="file" id="csv-upload" accept=".csv" hidden />
     </div>
@@ -128,7 +138,8 @@
       <li><span class="swatch bear-bg"></span> Bearish / Negative Delta</li>
       <li><span class="swatch fvg-bull-bg"></span> Bullish FVG Imbalance</li>
       <li><span class="swatch fvg-bear-bg"></span> Bearish FVG Imbalance</li>
-      <li><span class="swatch liq-bg"></span> High Liquidity Cluster</li>
+      <li><span class="swatch ifvg-bg"></span> Inverted FVG (iFVG Flip)</li>
+      <li><span class="swatch liq-bg"></span> 3D VWAP / High Liquidity</li>
     </ul>
 
     <div class="panel-divider"></div>
@@ -160,11 +171,16 @@
     </div>
     <input type="range" id="timeline-slider" min="0" max="100" value="100" />
     <div class="system-status">
+      <span class="mono-readout">PRESS [H] ZEN</span>
+      <span class="divider">|</span>
       <span id="fps-counter" class="mono-readout">60 FPS</span>
       <span class="divider">|</span>
       <span id="voxel-count" class="mono-readout">0 VOXELS</span>
     </div>
   </footer>
+
+  <!-- ZEN MODE HINT -->
+  <div id="zen-hint">ZEN MODE ACTIVE // PRESS [H] TO RESTORE HUD</div>
 
   <!-- FLOATING RAYCASTER TOOLTIP -->
   <div id="tooltip" class="glass-panel hidden">
@@ -176,7 +192,7 @@
     <div class="tooltip-row"><span>VOLUME</span><strong id="tt-vol">1,420</strong></div>
   </div>
 
-  <!-- Teammate's Existing Three.js Scripts -->
+  <!-- Three.js & Engine Scripts -->
   <script src="js/WebGL.js"></script>
   <script type="module" src="js/three.module.js"></script>
   <script type="module" src="js/setup.js"></script>
@@ -191,6 +207,7 @@
   <script type="module">
     import { UIManager } from './src/ui/uiManager.js';
     import { VoxelRaycaster } from './src/ui/raycaster.js';
+    import { createPresetMarketData, BUILTIN_PRESETS } from './src/engine/mockData.js';
 
     const engine = window.omniEngine;
 
@@ -260,6 +277,13 @@
 
     window.omniUI = new UIManager({
       onFileUpload: (file) => loadTradingViewCSV(file),
+      onPresetChange: (presetId) => {
+        const cfg = BUILTIN_PRESETS[presetId];
+        if (cfg) window.omniUI.setTicker(cfg.label);
+        engine?.loadMarketData(createPresetMarketData(presetId));
+        window.omniUI.resetNavUI(false);
+        refreshStats();
+      },
       onModeChange: (mode) => engine?.setMode(mode),
       onTimeframeChange: (tf) => {
         engine?.setTimeframe(tf);
@@ -271,8 +295,10 @@
         window.omniUI.resetNavUI(false);
       },
       onToggleFVG: (show) => engine?.toggleFVG(show),
+      onToggleVWAP: (show) => engine?.toggleVWAP(show),
       onToggleGrid: (show) => engine?.toggleGrid(show),
       onToggleBloom: (enabled) => engine?.setBloom(enabled),
+      onCinematicToggle: (active) => engine?.setCinematic(active),
       onResetCamera: () => {
         engine?.resetCamera();
         window.omniUI.setActiveButton('cam-group', 'cam', 'iso');
@@ -291,12 +317,12 @@
       document.getElementById('tf-select').value = engine.timeframe;
       refreshStats();
 
-      // Update timeline, timestamp, AND live session metrics whenever visible history changes
       engine.onProgress((pct, ts) => {
         window.omniUI.setTimelineUI(pct, ts);
         refreshStats();
       });
       engine.onPlayStateChange((playing) => window.omniUI.setPlayingUI(playing));
+      engine.onCinematicChange((active) => window.omniUI.setCinematicUI(active));
 
       const raycaster = new VoxelRaycaster(
         engine.camera,

@@ -2,6 +2,7 @@ export class UIManager {
   constructor(callbacks = {}) {
     this.cb = callbacks;
     this.isPlaying = false;
+    this.isCinematic = false;
     this.speeds = [1, 2, 4];
     this.speedIdx = 0;
     this.tooltip = document.getElementById('tooltip');
@@ -16,6 +17,12 @@ export class UIManager {
         this.setDataStatus('HISTORICAL CSV', true);
         this.cb.onFileUpload?.(file);
       }
+    });
+
+    // Built-in Dataset Preset Switcher
+    document.getElementById('preset-select')?.addEventListener('change', (e) => {
+      this.setDataStatus('SIMULATED', false);
+      this.cb.onPresetChange?.(e.target.value);
     });
 
     // Visualization Mode & Timeframe Dropdowns
@@ -33,17 +40,23 @@ export class UIManager {
     document.getElementById('toggle-fvg').addEventListener('change', (e) => {
       this.cb.onToggleFVG?.(e.target.checked);
     });
+    document.getElementById('toggle-vwap')?.addEventListener('change', (e) => {
+      this.cb.onToggleVWAP?.(e.target.checked);
+    });
     document.getElementById('toggle-grid').addEventListener('change', (e) => {
       this.cb.onToggleGrid?.(e.target.checked);
     });
-    const bloomToggle = document.getElementById('toggle-bloom');
-    if (bloomToggle) {
-      bloomToggle.addEventListener('change', (e) => {
-        this.cb.onToggleBloom?.(e.target.checked);
-      });
-    }
+    document.getElementById('toggle-bloom')?.addEventListener('change', (e) => {
+      this.cb.onToggleBloom?.(e.target.checked);
+    });
     document.getElementById('btn-reset-cam').addEventListener('click', () => {
       this.cb.onResetCamera?.();
+    });
+
+    // Cinematic Tour Button
+    document.getElementById('btn-cinematic')?.addEventListener('click', () => {
+      this.setCinematicUI(!this.isCinematic);
+      this.cb.onCinematicToggle?.(this.isCinematic);
     });
 
     // Playback, Speed & Timeline
@@ -86,6 +99,14 @@ export class UIManager {
       this.cb.onZoomChange?.(1);
       this.cb.onPanChange?.(100);
     });
+
+    // Zen Mode (Press H to hide/show HUD panels)
+    window.addEventListener('keydown', (e) => {
+      if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+      if (e.key.toLowerCase() === 'h' && !e.repeat) {
+        document.body.classList.toggle('zen-mode');
+      }
+    });
   }
 
   resetNavUI(includeYScale = true) {
@@ -106,6 +127,15 @@ export class UIManager {
   setTicker(label) {
     const el = document.getElementById('ticker-tag');
     if (el) el.textContent = label;
+  }
+
+  setCinematicUI(active) {
+    this.isCinematic = !!active;
+    const btn = document.getElementById('btn-cinematic');
+    if (btn) {
+      btn.classList.toggle('cinematic-active', this.isCinematic);
+      btn.textContent = this.isCinematic ? '■ STOP TOUR' : '✦ CINEMATIC';
+    }
   }
 
   _bindButtonGroup(groupId, dataAttr, callback) {

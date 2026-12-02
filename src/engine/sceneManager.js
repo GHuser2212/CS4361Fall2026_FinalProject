@@ -1,6 +1,6 @@
 // src/engine/sceneManager.js
-// Owner: Javier. Core Three.js scene, InstancedMesh voxel terrain, FVG boxes,
-// price/time axes, camera presets, smooth pan/zoom/scale, and right-edge clipping.
+// Owner: Javier. Core Three.js scene, InstancedMesh terrain, iFVG zones, 3D VWAP ribbon,
+// volumetric crosshair, GPU volume particles, cinematic tour, and right-edge history clipping.
 import * as THREE from '../../js/three.module.js';
 import { OrbitControls } from '../../js/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from '../../js/renderers/CSS2DRenderer.js';
@@ -13,7 +13,7 @@ import { createFVGMaterial } from '../shaders/fvgShader.js';
 import { detectFVGs } from '../logic/fvgDetector.js';
 import { aggregateTimeframe, TF_MINUTES } from './timeframe.js';
 import { deriveCandles, buildCandles, buildHeatmap, STANDOFF } from './layers.js';
-import { addProximityGlow, createOrb, createLaser } from './effects.js';
+import { addProximityGlow, createOrb, createLaser, createCrosshair, createVolumeParticles } from './effects.js';
 import { THREEx } from '../../js/KeyboardState.js';
 
 const COL_W = 1.0;
@@ -58,6 +58,7 @@ export class SceneManager {
       this._panTargetCols = null;
       this._zoomTargetDist = null;
       this._tween = null;
+      if (this.cinematic) this.setCinematic(false);
     });
 
     this.labelRenderer = new CSS2DRenderer();
@@ -78,17 +79,23 @@ export class SceneManager {
     this.candleGroup = new THREE.Group();
     this.heatmapGroup = new THREE.Group();
     this.levelsGroup = new THREE.Group();
-    this.dataRoot.add(this.candleGroup, this.heatmapGroup, this.levelsGroup);
+    this.vwapGroup = new THREE.Group();
+    this.particleGroup = new THREE.Group();
+
+    this.dataRoot.add(this.candleGroup, this.heatmapGroup, this.levelsGroup, this.vwapGroup, this.particleGroup);
     this.dataRoot.add(this.terrainGroup, this.fvgGroup, this.priceGroup, this.priceAxis, this.timeAxis);
     this.scene.add(this.dataRoot);
 
-    // Clipping plane that cleanly hides backplane & grid past the right edge of visible history
     this._rightClipPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), Infinity);
     this._currentEdgeCol = 0;
 
     this._prox = { uOrbPos: { value: new THREE.Vector3(1e6, 1e6, 1e6) }, uProxRange: { value: 2.5 } };
     this.orb = createOrb();
     this.dataRoot.add(this.orb.group);
+
+    this.crosshair = createCrosshair();
+    this.dataRoot.add(this.crosshair.group);
+
     this.laser = createLaser();
     this.scene.add(this.laser.mesh, this.laser.label);
     this._measureIdx = -1;
@@ -98,6 +105,8 @@ export class SceneManager {
     this.voxels = [];
     this.rowH = ROW_H;
     this.colW = COL_W;
+    this._chartWidth = 40;
+    this._chartHeight = 30;
 
     this.sourceData = null;
     this.mode = 'candle';
@@ -106,10 +115,15 @@ export class SceneManager {
     this.colStart = [];
     this.revealCols = 0;
     this.playing = false;
+    this.cinematic = false;
+    this._cinematicTime = 0;
+    this._vwapVisible = true;
     this.playbackSpeed = 1;
     this._lastRevealK = -1;
-    this._listeners = { rebuild: [], progress: [], playbackEnd: [], playState: [] };
+    this._listeners = { rebuild: [], progress: [], playbackEnd: [], playState: [], cinematic: [] };
     this.fvgMaterials = [];
+    this._particles = null;
+    this._vwapTube = null;
     this.bounds = { center: new THREE.Vector3(), size: new THREE.Vector3(40, 30, MAX_DEPTH) };
 
     this._tween = null;
@@ -131,6 +145,7 @@ export class SceneManager {
     this.sourceData = data;
     this.revealCols = Infinity;
     this._panTargetCols = null;
+    this.setCinematic(false);
     return this._applyData(true);
   }
 
@@ -138,6 +153,7 @@ export class SceneManager {
     if (!TF_MINUTES[tf] || !this.sourceData) return;
     this.timeframe = tf;
     this.playing = false;
+    this.setCinematic(false);
     this._panTargetCols = null;
     this._emitPlayState();
     this.revealCols = Infinity;
@@ -157,6 +173,8 @@ export class SceneManager {
 
     this.buildTerrain(voxels, resetCamera);
     this._buildModeLayers(candles);
+    this._buildVWAPRibbon(candles);
+    this._buildParticles(candles);
     this.buildFVGs(detectFVGs(candles));
 
     this.revealCols = keepPct == null ? Math.min(this.revealCols, this.numCols) : (keepPct / 100) * this.numCols;
@@ -167,7 +185,6 @@ export class SceneManager {
     return this.getRaycastTarget().mesh;
   }
 
-  /** Computes live metrics for the currently visible history (0 .. revealCols). */
   getVisibleStats() {
     if (!this.candles?.length) return null;
     const k = Math.max(1, Math.min(this.numCols, Math.floor(this.revealCols + 1e-6)));
@@ -256,7 +273,48 @@ export class SceneManager {
     this._applyMode();
   }
 
-  // ---------------------------------------------------------------- replay
+  // Glowing 3D VWAP Ribbon floating in front of the candles
+  _buildVWAPRibbon(candles) {
+    this.vwapGroup.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.vwapGroup.clear();
+    this._vwapTube = null;
+    if (!candles || candles.length < 2) return;
+
+    let pvSum = 0, volSum = 0;
+    const pts = [];
+    for (const c of candles) {
+      const typical = (c.high + c.low + c.close) / 3;
+      pvSum += typical * c.volume;
+      volSum += c.volume;
+      const vwap = volSum > 0 ? pvSum / volSum : c.close;
+      pts.push(new THREE.Vector3(c.x * this.colW, this.priceToY(vwap), STANDOFF + CANDLE_MAX_DEPTH * 0.65));
+    }
+
+    const seg = [0];
+    for (let i = 1; i < pts.length; i++) seg.push(seg[i - 1] + pts[i].distanceTo(pts[i - 1]));
+    const totalLen = seg[seg.length - 1] || 1;
+    this._vwapFrac = seg.map((d) => d / totalLen);
+
+    const tubular = Math.min(1800, pts.length * 4), radial = 6;
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const tube = new THREE.Mesh(
+      new THREE.TubeGeometry(curve, tubular, 0.14, radial, false),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0x00f0ff).multiplyScalar(1.55) })
+    );
+    tube.userData = { tubular, radial };
+    this._vwapTube = tube;
+    this.vwapGroup.add(tube);
+    this.vwapGroup.visible = this._vwapVisible;
+  }
+
+  _buildParticles(candles) {
+    this.particleGroup.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    this.particleGroup.clear();
+    this._particles = createVolumeParticles(candles, { priceToY: this.priceToY, colW: this.colW });
+    if (this._particles) this.particleGroup.add(this._particles.points);
+  }
+
+  // ---------------------------------------------------------------- replay & cinematic
 
   setPlaying(playing) {
     this._panTargetCols = null;
@@ -276,6 +334,21 @@ export class SceneManager {
       this._startFollow();
     }
   }
+
+  setCinematic(active) {
+    this.cinematic = !!active;
+    if (this.cinematic) {
+      this._cinematicTime = 0;
+      if (!this.playing) {
+        this.setPlaying(true);
+        this._emitPlayState();
+      }
+      this._tween = null;
+    }
+    for (const fn of this._listeners.cinematic) fn(this.cinematic);
+  }
+
+  onCinematicChange(fn) { this._listeners.cinematic.push(fn); }
 
   setPlaybackSpeed(mult) { this.playbackSpeed = Math.max(0.1, mult); }
 
@@ -311,22 +384,39 @@ export class SceneManager {
       this._pocTube.geometry.setDrawRange(0, Math.floor(frac * tubular) * radial * 6);
     }
 
+    if (this._vwapTube && this._vwapFrac) {
+      const frac = nc <= 1 ? 0 : this._vwapFrac[Math.min(nc - 1, this._vwapFrac.length - 1)];
+      const { tubular, radial } = this._vwapTube.userData;
+      this._vwapTube.geometry.setDrawRange(0, Math.floor(frac * tubular) * radial * 6);
+    }
+
+    if (this._particles) {
+      this._particles.material.uniforms.uMaxCol.value = k;
+    }
+
     const edgeCol = Math.max(k, Math.min(this.numCols, FOLLOW_COLS));
     this._currentEdgeCol = edgeCol;
     this._updateVolumeProfile(this.colStart[k], (Math.max(k, 1) - 0.5) * this.colW);
 
+    // FVGs & reactive iFVG flip
     for (const box of this.fvgGroup.children) {
       const g = box.userData.fvg;
       box.visible = k > g.endX;
+      const inverted = g.invertedX != null && g.invertedX < k;
       const filled = g.filledX != null && g.filledX < k;
-      const end = filled ? g.filledX : Math.max(g.endX, k - 1);
+      const end = (filled && !inverted) ? g.filledX : Math.max(g.endX, k - 1);
       const width = Math.max(1, end - g.startX + 1) * this.colW;
       box.scale.x = width;
       box.position.x = g.startX * this.colW - this.colW / 2 + width / 2;
-      if (box.material.isMeshBasicMaterial) box.material.opacity = filled ? 0.07 : 0.2;
+
+      if (box.material.uniforms?.uInverted) {
+        box.material.uniforms.uInverted.value = inverted ? 1.0 : 0.0;
+        box.material.uniforms.uOpacity.value = inverted ? 0.34 : (filled ? 0.12 : 0.30);
+      } else if (box.material.isMeshBasicMaterial) {
+        box.material.opacity = filled ? 0.07 : 0.2;
+      }
     }
 
-    // Hide time labels past the visible right edge
     for (const l of this.timeAxis.children) {
       l.visible = (this._showTime !== false) && (l.userData.col < edgeCol);
     }
@@ -363,6 +453,12 @@ export class SceneManager {
     if (!this.playing || !this.numCols) return;
     this.revealCols += dt * (this.numCols / REPLAY_SECONDS) * this.playbackSpeed;
     if (this.revealCols >= this.numCols) {
+      if (this.cinematic) {
+        // In Cinematic Tour mode, smoothly loop from the start
+        this.revealCols = 1;
+        this._applyReveal();
+        return;
+      }
       this.revealCols = this.numCols;
       this.playing = false;
       this._applyReveal();
@@ -397,7 +493,7 @@ export class SceneManager {
     this._placeOrb(full.x, partial.close);
   }
 
-  // ------------------------------------------------- orb / laser / keyboard
+  // ------------------------------------------------- orb / laser / crosshair / keyboard
 
   _placeOrb(col, price) {
     this.orb.group.position.set(col * this.colW, this.priceToY(price), STANDOFF + CANDLE_MAX_DEPTH * 0.55);
@@ -412,12 +508,26 @@ export class SceneManager {
 
   _updateMeasure() {
     const i = this._measureIdx;
-    if (i < 0 || !this.orb.group.visible) { this.laser.hide(); return; }
+    if (i < 0 || !this.orb.group.visible) {
+      this.laser.hide();
+      this.crosshair.hide();
+      return;
+    }
     const rec = this.mode === 'candle' ? this.candles[i] : this.voxels[i];
-    if (!rec) { this.laser.hide(); return; }
+    if (!rec) {
+      this.laser.hide();
+      this.crosshair.hide();
+      return;
+    }
     const price = this.mode === 'candle' ? rec.close : rec.price;
+    const localX = rec.x * this.colW;
+    const localY = this.priceToY(price);
 
-    const to = this.dataRoot.localToWorld(new THREE.Vector3(rec.x * this.colW, this.priceToY(price), STANDOFF + 1.0));
+    // Snap 3D volumetric crosshair to the hovered bar
+    const visibleWidth = (this._currentEdgeCol || this.numCols) * this.colW;
+    this.crosshair.setAt(localX, localY, visibleWidth, this._chartHeight, MAX_DEPTH * 0.9);
+
+    const to = this.dataRoot.localToWorld(new THREE.Vector3(localX, localY, STANDOFF + 1.0));
     const from = this.orb.group.getWorldPosition(new THREE.Vector3());
     const move = this._orbPrice - price;
     const bars = this._orbCol - rec.x;
@@ -453,6 +563,7 @@ export class SceneManager {
 
   _stepBar(dir) {
     if (this.playing) { this.playing = false; this._emitPlayState(); }
+    if (this.cinematic) this.setCinematic(false);
     this._panTargetCols = null;
     this._restoreForming();
     const k = Math.round(Math.min(this.revealCols, this.numCols)) + dir;
@@ -570,6 +681,9 @@ export class SceneManager {
 
     const width = (maxX + 1) * this.colW;
     const height = (maxRow + 1) * this.rowH;
+    this._chartWidth = width;
+    this._chartHeight = height;
+
     this.dataRoot.position.set(-(width - this.colW) / 2, -(height - this.rowH) / 2, 0);
     this.bounds.size.set(width + PROFILE_GAP + PROFILE_LEN + LABEL_SPACE, height, MAX_DEPTH);
     this.dataRoot.position.x -= (PROFILE_GAP + PROFILE_LEN + LABEL_SPACE) / 2;
@@ -648,6 +762,11 @@ export class SceneManager {
     if (this.gridHelper) this.gridHelper.visible = this._gridVisible;
   }
 
+  toggleVWAP(show) {
+    this._vwapVisible = !!show;
+    this.vwapGroup.visible = this._vwapVisible;
+  }
+
   setBloom(enabled) {
     this.bloomEnabled = !!enabled;
   }
@@ -658,6 +777,7 @@ export class SceneManager {
     this._preset = preset;
     this._panTargetCols = null;
     this._zoomTargetDist = null;
+    if (this.cinematic) this.setCinematic(false);
 
     if (!fit && this.numCols > FOLLOW_COLS) {
       fit = this._followFit(Math.floor(Math.min(this.revealCols, this.numCols)));
@@ -734,16 +854,13 @@ export class SceneManager {
     this.setCameraPreset('iso');
   }
 
-  /**
-   * Smoothly scrub history: everything after the right-edge volume profile disappears,
-   * and reappears as you pan forward toward 100%.
-   */
   setPanProgress(pct) {
     if (!this.numCols) return;
     if (this.playing) {
       this.playing = false;
       this._emitPlayState();
     }
+    if (this.cinematic) this.setCinematic(false);
     this._tween = null;
 
     const minCols = this.numCols > FOLLOW_COLS ? FOLLOW_COLS : 1;
@@ -819,7 +936,6 @@ export class SceneManager {
     this._stepCameraTween(dt);
     this._stepPlayback(dt);
 
-    // Smooth exponential damping for Y-scale, History Pan, and Zoom
     const ease = 1 - Math.exp(-7 * dt);
     this.dataRoot.scale.y += (this._targetScaleY - this.dataRoot.scale.y) * ease;
 
@@ -843,6 +959,20 @@ export class SceneManager {
       }
     }
 
+    // Cinematic Tour smooth figure-8 orbital camera arc
+    if (this.cinematic) {
+      this._cinematicTime += dt;
+      const dist = this._baseZoomDist || 120;
+      const azim = Math.sin(this._cinematicTime * 0.35) * 0.55;
+      const elev = 0.16 + Math.sin(this._cinematicTime * 0.22) * 0.12;
+      const desired = new THREE.Vector3(
+        this.controls.target.x + Math.sin(azim) * dist * 1.05,
+        this.controls.target.y + Math.sin(elev) * dist * 0.9,
+        this.controls.target.z + Math.cos(azim) * dist * 1.05
+      );
+      this.camera.position.lerp(desired, 1 - Math.exp(-2.5 * dt));
+    }
+
     const k = this.keyboard;
     const dx = (k.pressed('d') ? 1 : 0) - (k.pressed('a') ? 1 : 0);
     const dy = (k.pressed('w') ? 1 : 0) - (k.pressed('s') ? 1 : 0);
@@ -851,6 +981,7 @@ export class SceneManager {
       this._tween = null;
       this._panTargetCols = null;
       this._zoomTargetDist = null;
+      if (this.cinematic) this.setCinematic(false);
       const dist = this.camera.position.distanceTo(this.controls.target);
       const step = dist * 0.2 * dt * (k.pressed('shift') ? 3 : 1);
       const move = new THREE.Vector3(dx, dy, dz).multiplyScalar(step);
@@ -860,7 +991,6 @@ export class SceneManager {
 
     this.controls.update();
 
-    // Keep the right-edge clipping plane aligned with the volume profile edge
     if (this.numCols) {
       this.dataRoot.updateMatrixWorld();
       const edgeLocalX = (this._currentEdgeCol - 0.5) * this.colW + PROFILE_GAP * 0.25;
@@ -871,6 +1001,7 @@ export class SceneManager {
     if (this.orb.group.visible) this.orb.group.getWorldPosition(this._prox.uOrbPos.value);
     else this._prox.uOrbPos.value.set(1e6, 1e6, 1e6);
     this.laser.material.uniforms.uTime.value = t;
+    if (this._particles) this._particles.material.uniforms.uTime.value = t;
     this._updateMeasure();
     this.keyLight.target.position.copy(this.controls.target);
     this.keyLight.position.copy(this.controls.target).add(this._keyOffset);
