@@ -27,7 +27,7 @@
     <div class="brand-group">
       <span class="brand-logo">OMNIFLOW<span class="accent-cyan">.GL</span></span>
       <span id="data-status-badge" class="status-pill sim">● SIMULATED</span>
-      <span class="ticker-tag">NQ1! // E-MINI NASDAQ</span>
+      <span id="ticker-tag" class="ticker-tag">NQ1! // E-MINI NASDAQ</span>
     </div>
 
     <div class="control-group">
@@ -97,6 +97,22 @@
       <div class="stat-item">
         <span class="stat-label">LOW</span>
         <span id="stat-low" class="stat-val">18,395.75</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">CHANGE</span>
+        <span id="stat-chg" class="stat-val bull">+0.00%</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">VWAP</span>
+        <span id="stat-vwap" class="stat-val accent-cyan">18,450.00</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">NET DELTA</span>
+        <span id="stat-delta" class="stat-val bull">+0</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">OPEN FVGs</span>
+        <span id="stat-fvgs" class="stat-val">0</span>
       </div>
       <div class="stat-item full-width">
         <span class="stat-label">TOTAL VOLUME</span>
@@ -179,20 +195,13 @@
     const engine = window.omniEngine;
 
     function refreshStats() {
-      if (!engine || !engine.candles?.length) return;
-      const c = engine.candles;
-      const open = c[0].open;
-      const close = c[c.length - 1].close;
-      let high = -Infinity, low = Infinity, totalVolume = 0;
-      for (const bar of c) {
-        if (bar.high > high) high = bar.high;
-        if (bar.low < low) low = bar.low;
-        totalVolume += bar.volume;
-      }
-      window.omniUI.updateStats({
-        open, close, high, low, totalVolume,
-        voxelCount: engine.voxels?.length || 0
-      });
+      const stats = engine?.getVisibleStats();
+      if (stats) window.omniUI.updateStats(stats);
+    }
+
+    function formatTickerFromFilename(filename) {
+      const clean = filename.replace(/\.csv$/i, '').replace(/[_-]+/g, ' ').trim().toUpperCase();
+      return `${clean || 'CUSTOM'} // HISTORICAL`;
     }
 
     function loadTradingViewCSV(file) {
@@ -241,6 +250,7 @@
           const maxV = Math.max(...rawVoxels.map(v => v.volume), 1);
           const voxels = rawVoxels.map((v, id) => ({ ...v, id, normVolume: v.volume / maxV }));
 
+          window.omniUI.setTicker(formatTickerFromFilename(file.name));
           engine.loadMarketData({ candles, voxels, imbalances: [] });
           window.omniUI.resetNavUI(false);
           refreshStats();
@@ -281,7 +291,11 @@
       document.getElementById('tf-select').value = engine.timeframe;
       refreshStats();
 
-      engine.onProgress((pct, ts) => window.omniUI.setTimelineUI(pct, ts));
+      // Update timeline, timestamp, AND live session metrics whenever visible history changes
+      engine.onProgress((pct, ts) => {
+        window.omniUI.setTimelineUI(pct, ts);
+        refreshStats();
+      });
       engine.onPlayStateChange((playing) => window.omniUI.setPlayingUI(playing));
 
       const raycaster = new VoxelRaycaster(

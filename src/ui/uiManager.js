@@ -103,6 +103,11 @@ export class UIManager {
     }
   }
 
+  setTicker(label) {
+    const el = document.getElementById('ticker-tag');
+    if (el) el.textContent = label;
+  }
+
   _bindButtonGroup(groupId, dataAttr, callback) {
     const group = document.getElementById(groupId);
     group.querySelectorAll('button').forEach((btn) => {
@@ -147,14 +152,35 @@ export class UIManager {
     badge.classList.toggle('live', isLoaded);
   }
 
-  updateStats({ open, close, high, low, totalVolume, voxelCount }) {
-    document.getElementById('stat-open').textContent = open.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  updateStats({ open, close, high, low, totalVolume, changePct, vwap, netDelta, activeFVGs, voxelCount }) {
+    const fmt = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    document.getElementById('stat-open').textContent = fmt(open);
     const closeEl = document.getElementById('stat-close');
-    closeEl.textContent = close.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    closeEl.textContent = fmt(close);
     closeEl.className = `stat-val ${close >= open ? 'bull' : 'bear'}`;
-    document.getElementById('stat-high').textContent = high.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    document.getElementById('stat-low').textContent = low.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById('stat-high').textContent = fmt(high);
+    document.getElementById('stat-low').textContent = fmt(low);
     document.getElementById('stat-vol').textContent = Math.round(totalVolume).toLocaleString();
+
+    const chgEl = document.getElementById('stat-chg');
+    if (chgEl && changePct != null) {
+      chgEl.textContent = `${changePct >= 0 ? '+' : ''}${changePct.toFixed(2)}%`;
+      chgEl.className = `stat-val ${changePct >= 0 ? 'bull' : 'bear'}`;
+    }
+
+    const vwapEl = document.getElementById('stat-vwap');
+    if (vwapEl && vwap != null) vwapEl.textContent = fmt(vwap);
+
+    const deltaEl = document.getElementById('stat-delta');
+    if (deltaEl && netDelta != null) {
+      deltaEl.textContent = `${netDelta >= 0 ? '+' : ''}${Math.round(netDelta).toLocaleString()}`;
+      deltaEl.className = `stat-val ${netDelta >= 0 ? 'bull' : 'bear'}`;
+    }
+
+    const fvgEl = document.getElementById('stat-fvgs');
+    if (fvgEl && activeFVGs != null) fvgEl.textContent = String(activeFVGs);
+
     if (voxelCount !== undefined) {
       document.getElementById('voxel-count').textContent = `${voxelCount.toLocaleString()} VOXELS`;
     }

@@ -1,6 +1,6 @@
 // src/engine/sceneManager.js
 // Owner: Javier. Core Three.js scene, InstancedMesh voxel terrain, FVG boxes,
-// price/time axes, camera presets, smooth pan/zoom/scale, and following volume profile.
+// price/time axes, camera presets, smooth pan/zoom/scale, and right-edge clipping.
 import * as THREE from '../../js/three.module.js';
 import { OrbitControls } from '../../js/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from '../../js/renderers/CSS2DRenderer.js';
@@ -41,6 +41,7 @@ export class SceneManager {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.localClippingEnabled = true;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(BG_COLOR);
@@ -53,9 +54,8 @@ export class SceneManager {
     this.controls.dampingFactor = 0.08;
     this.controls.screenSpacePanning = true;
 
-    // Cancel slider easing if the user grabs the scene directly with the mouse
     this.controls.addEventListener('start', () => {
-      this._panTargetX = null;
+      this._panTargetCols = null;
       this._zoomTargetDist = null;
       this._tween = null;
     });
@@ -81,6 +81,10 @@ export class SceneManager {
     this.dataRoot.add(this.candleGroup, this.heatmapGroup, this.levelsGroup);
     this.dataRoot.add(this.terrainGroup, this.fvgGroup, this.priceGroup, this.priceAxis, this.timeAxis);
     this.scene.add(this.dataRoot);
+
+    // Clipping plane that cleanly hides backplane & grid past the right edge of visible history
+    this._rightClipPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), Infinity);
+    this._currentEdgeCol = 0;
 
     this._prox = { uOrbPos: { value: new THREE.Vector3(1e6, 1e6, 1e6) }, uProxRange: { value: 2.5 } };
     this.orb = createOrb();
@@ -110,7 +114,7 @@ export class SceneManager {
 
     this._tween = null;
     this._targetScaleY = 1;
-    this._panTargetX = null;
+    this._panTargetCols = null;
     this._zoomTargetDist = null;
     this._updateCallbacks = [];
     this.clock = new THREE.Clock();
@@ -126,6 +130,7 @@ export class SceneManager {
   loadMarketData(data) {
     this.sourceData = data;
     this.revealCols = Infinity;
+    this._panTargetCols = null;
     return this._applyData(true);
   }
 
@@ -133,10 +138,10 @@ export class SceneManager {
     if (!TF_MINUTES[tf] || !this.sourceData) return;
     this.timeframe = tf;
     this.playing = false;
+    this._panTargetCols = null;
     this._emitPlayState();
-    this.revealCols = Infinity; // Always show up to the most recent bar on TF switch
+    this.revealCols = Infinity;
     this._applyData(false, 100);
-    // Always snap to the right side (most recent price + volume profile bars)
     this.setCameraPreset(this._preset || 'iso', true);
   }
 
@@ -160,6 +165,47 @@ export class SceneManager {
 
     this._emitRebuild();
     return this.getRaycastTarget().mesh;
+  }
+
+  /** Computes live metrics for the currently visible history (0 .. revealCols). */
+  getVisibleStats() {
+    if (!this.candles?.length) return null;
+    const k = Math.max(1, Math.min(this.numCols, Math.floor(this.revealCols + 1e-6)));
+    const nc = this._candleStart ? this._candleStart[k] : this.candles.length;
+    if (nc <= 0) return null;
+
+    const open = this.candles[0].open;
+    const close = this.candles[nc - 1].close;
+    let high = -Infinity, low = Infinity, totalVolume = 0, pvSum = 0, netDelta = 0;
+
+    for (let i = 0; i < nc; i++) {
+      const bar = this.candles[i];
+      if (bar.high > high) high = bar.high;
+      if (bar.low < low) low = bar.low;
+      const typical = (bar.high + bar.low + bar.close) / 3;
+      totalVolume += bar.volume;
+      pvSum += typical * bar.volume;
+      netDelta += (bar.delta || 0) * bar.volume;
+    }
+
+    let activeFVGs = 0;
+    for (const box of this.fvgGroup.children) {
+      const g = box.userData.fvg;
+      if (k > g.endX && (g.filledX == null || g.filledX >= k)) activeFVGs++;
+    }
+
+    return {
+      open,
+      close,
+      high,
+      low,
+      totalVolume,
+      changePct: open ? ((close - open) / open) * 100 : 0,
+      vwap: totalVolume ? pvSum / totalVolume : close,
+      netDelta,
+      activeFVGs,
+      voxelCount: this.colStart[k] ?? this.voxels.length
+    };
   }
 
   // -------------------------------------------------------------- modes
@@ -213,6 +259,7 @@ export class SceneManager {
   // ---------------------------------------------------------------- replay
 
   setPlaying(playing) {
+    this._panTargetCols = null;
     const restart = playing && this.revealCols >= this.numCols;
     if (restart) {
       this.revealCols = 0;
@@ -233,6 +280,7 @@ export class SceneManager {
   setPlaybackSpeed(mult) { this.playbackSpeed = Math.max(0.1, mult); }
 
   setTimelineProgress(pct) {
+    this._panTargetCols = null;
     this._restoreForming();
     this.revealCols = (Math.max(0, Math.min(100, pct)) / 100) * this.numCols;
     this._applyReveal();
@@ -264,6 +312,7 @@ export class SceneManager {
     }
 
     const edgeCol = Math.max(k, Math.min(this.numCols, FOLLOW_COLS));
+    this._currentEdgeCol = edgeCol;
     this._updateVolumeProfile(this.colStart[k], (Math.max(k, 1) - 0.5) * this.colW);
 
     for (const box of this.fvgGroup.children) {
@@ -275,6 +324,11 @@ export class SceneManager {
       box.scale.x = width;
       box.position.x = g.startX * this.colW - this.colW / 2 + width / 2;
       if (box.material.isMeshBasicMaterial) box.material.opacity = filled ? 0.07 : 0.2;
+    }
+
+    // Hide time labels past the visible right edge
+    for (const l of this.timeAxis.children) {
+      l.visible = (this._showTime !== false) && (l.userData.col < edgeCol);
     }
 
     const edgeShift = (edgeCol - this.numCols) * this.colW;
@@ -399,6 +453,7 @@ export class SceneManager {
 
   _stepBar(dir) {
     if (this.playing) { this.playing = false; this._emitPlayState(); }
+    this._panTargetCols = null;
     this._restoreForming();
     const k = Math.round(Math.min(this.revealCols, this.numCols)) + dir;
     this.revealCols = Math.max(1, Math.min(this.numCols, k));
@@ -601,7 +656,7 @@ export class SceneManager {
 
   setCameraPreset(preset, instant = false, fit = null) {
     this._preset = preset;
-    this._panTargetX = null;
+    this._panTargetCols = null;
     this._zoomTargetDist = null;
 
     if (!fit && this.numCols > FOLLOW_COLS) {
@@ -649,11 +704,13 @@ export class SceneManager {
         break;
     }
     this._showPrice = showPrice;
+    this._showTime = showTime;
     this.priceAxis.children.forEach((l) => { l.visible = showPrice; });
-    this.timeAxis.children.forEach((l) => { l.visible = showTime; });
+    this.timeAxis.children.forEach((l) => {
+      l.visible = showTime && (l.userData.col < (this._currentEdgeCol || this.numCols));
+    });
 
     this._baseZoomDist = position.distanceTo(target);
-    this._lastShiftX = shiftX;
 
     if (instant) {
       this.camera.position.copy(position);
@@ -678,24 +735,27 @@ export class SceneManager {
   }
 
   /**
-   * Smoothly scroll horizontally through multi-day / 2-week datasets (0 = oldest, 100 = most recent).
+   * Smoothly scrub history: everything after the right-edge volume profile disappears,
+   * and reappears as you pan forward toward 100%.
    */
   setPanProgress(pct) {
     if (!this.numCols) return;
-    this._following = false;
+    if (this.playing) {
+      this.playing = false;
+      this._emitPlayState();
+    }
     this._tween = null;
 
-    const win = Math.min(this.numCols, FOLLOW_COLS);
-    const minCenter = this._followFit(win).centerX;
-    const maxCenter = this._followFit(this.numCols).centerX;
+    const minCols = this.numCols > FOLLOW_COLS ? FOLLOW_COLS : 1;
     const t = Math.max(0, Math.min(100, pct)) / 100;
-    const shiftX = this._lastShiftX || 0;
-    this._panTargetX = THREE.MathUtils.lerp(minCenter, maxCenter, t) + shiftX;
+    this._panTargetCols = THREE.MathUtils.lerp(minCols, this.numCols, t);
+
+    if (this.numCols > FOLLOW_COLS) {
+      this._following = true;
+      this._followCenterX = this._followFit(Math.floor(Math.min(this.revealCols, this.numCols))).centerX;
+    }
   }
 
-  /**
-   * Smoothly zoom in or out along the current camera angle (0.25 = close up, 2.5 = zoomed out).
-   */
   setZoomLevel(mult) {
     this._tween = null;
     if (!this._baseZoomDist) {
@@ -704,30 +764,8 @@ export class SceneManager {
     this._zoomTargetDist = Math.max(5, this._baseZoomDist * mult);
   }
 
-  /**
-   * Smooth TradingView-style Y (height) stretching without rebuilding meshes.
-   */
   setYScale(scaleY) {
     if (scaleY != null) this._targetScaleY = scaleY;
-  }
-
-  // Slides the volume profile bars and price axis to stay on the right edge as you pan backward
-  _syncRightEdgeToCamera() {
-    if (!this.numCols || this.playing) return;
-    if (this.numCols <= FOLLOW_COLS) {
-      this.priceAxis.position.x = 0;
-      if (this._profile) this._profile.mesh.position.x = 0;
-      return;
-    }
-    const win = Math.min(this.numCols, FOLLOW_COLS);
-    const extra = PROFILE_GAP + PROFILE_LEN + LABEL_SPACE;
-    const shiftX = this._lastShiftX || 0;
-    const localCenter = (this.controls.target.x - shiftX) - this.dataRoot.position.x;
-    const rightCol = THREE.MathUtils.clamp((localCenter - extra / 2) / this.colW + win / 2 + 0.5, win, this.numCols);
-    const edgeShift = (rightCol - this.numCols) * this.colW;
-
-    this.priceAxis.position.x = edgeShift;
-    if (this._profile) this._profile.mesh.position.x = edgeShift;
   }
 
   _followFit(k) {
@@ -785,11 +823,13 @@ export class SceneManager {
     const ease = 1 - Math.exp(-7 * dt);
     this.dataRoot.scale.y += (this._targetScaleY - this.dataRoot.scale.y) * ease;
 
-    if (this._panTargetX !== null) {
-      const dx = (this._panTargetX - this.controls.target.x) * ease;
-      this.camera.position.x += dx;
-      this.controls.target.x += dx;
-      if (Math.abs(this._panTargetX - this.controls.target.x) < 0.01) this._panTargetX = null;
+    if (this._panTargetCols !== null) {
+      this.revealCols += (this._panTargetCols - this.revealCols) * ease;
+      if (Math.abs(this._panTargetCols - this.revealCols) < 0.05) {
+        this.revealCols = this._panTargetCols;
+        this._panTargetCols = null;
+      }
+      this._applyReveal();
     }
 
     if (this._zoomTargetDist !== null) {
@@ -809,7 +849,7 @@ export class SceneManager {
     const dz = (k.pressed('e') ? 1 : 0) - (k.pressed('q') ? 1 : 0);
     if ((dx || dy || dz) && !this._typing()) {
       this._tween = null;
-      this._panTargetX = null;
+      this._panTargetCols = null;
       this._zoomTargetDist = null;
       const dist = this.camera.position.distanceTo(this.controls.target);
       const step = dist * 0.2 * dt * (k.pressed('shift') ? 3 : 1);
@@ -819,7 +859,14 @@ export class SceneManager {
     }
 
     this.controls.update();
-    this._syncRightEdgeToCamera();
+
+    // Keep the right-edge clipping plane aligned with the volume profile edge
+    if (this.numCols) {
+      this.dataRoot.updateMatrixWorld();
+      const edgeLocalX = (this._currentEdgeCol - 0.5) * this.colW + PROFILE_GAP * 0.25;
+      const edgeWorldX = this.dataRoot.localToWorld(new THREE.Vector3(edgeLocalX, 0, 0)).x;
+      this._rightClipPlane.constant = edgeWorldX;
+    }
 
     if (this.orb.group.visible) this.orb.group.getWorldPosition(this._prox.uOrbPos.value);
     else this._prox.uOrbPos.value.set(1e6, 1e6, 1e6);
@@ -1013,7 +1060,9 @@ export class SceneManager {
     for (let x = 0; x <= maxX; x += colStep) {
       const ts = timeByCol.get(x);
       if (!ts) continue;
-      this.timeAxis.add(makeLabel(String(ts).slice(0, 5), x * this.colW, -this.rowH * 2.5, 0, 'center'));
+      const lbl = makeLabel(String(ts).slice(0, 5), x * this.colW, -this.rowH * 2.5, 0, 'center');
+      lbl.userData.col = x;
+      this.timeAxis.add(lbl);
     }
   }
 
@@ -1034,7 +1083,12 @@ export class SceneManager {
     const pad = 4;
     const wall = new THREE.Mesh(
       new THREE.PlaneGeometry(x1 - x0 + pad * 2, y1 - y0 + pad * 2),
-      new THREE.MeshStandardMaterial({ color: 0x111a26, roughness: 0.95, metalness: 0 })
+      new THREE.MeshStandardMaterial({
+        color: 0x111a26,
+        roughness: 0.95,
+        metalness: 0,
+        clippingPlanes: [this._rightClipPlane]
+      })
     );
     wall.position.set((x0 + x1) / 2 - this.colW / 2, (y0 + y1) / 2 - this.rowH / 2, -0.05);
     wall.receiveShadow = true;
@@ -1050,7 +1104,10 @@ export class SceneManager {
     for (let x = 0; x <= maxX; x += colStep) pts.push(x * this.colW, y0, -0.04, x * this.colW, y1 - this.rowH / 2, -0.04);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    group.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x1f3a52 })));
+    group.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({
+      color: 0x1f3a52,
+      clippingPlanes: [this._rightClipPlane]
+    })));
 
     group.visible = this._gridVisible ?? true;
     this.gridHelper = group;
