@@ -121,15 +121,11 @@
     <div class="scale-controls">
       <div class="slider-row">
         <div class="slider-label-row"><span>HISTORY PAN</span><strong>◀ ▶</strong></div>
-        <input type="range" id="pan-slider" class="hud-slider" min="0" max="100" value="100" />
+        <input type="range" id="pan-slider" class="hud-slider" min="0" max="100" step="0.1" value="100" />
       </div>
       <div class="slider-row">
         <div class="slider-label-row"><span>ZOOM</span><strong id="zoom-val">1.0x</strong></div>
-        <input type="range" id="zoom-slider" class="hud-slider" min="0.25" max="2.5" step="0.05" value="1" />
-      </div>
-      <div class="slider-row">
-        <div class="slider-label-row"><span>X-AXIS (WIDTH)</span><strong id="xscale-val">1.0x</strong></div>
-        <input type="range" id="xscale-slider" class="hud-slider" min="0.3" max="3.0" step="0.01" value="1" />
+        <input type="range" id="zoom-slider" class="hud-slider" min="0.25" max="2.5" step="0.01" value="1" />
       </div>
       <div class="slider-row">
         <div class="slider-label-row"><span>Y-AXIS (HEIGHT)</span><strong id="yscale-val">1.0x</strong></div>
@@ -172,7 +168,7 @@
   <script type="module" src="js/SourceLoader.js"></script>
   <script type="module" src="js/OrbitControls.js"></script>
   <script type="module" src="js/BufferGeometryUtils.js"></script>
-  <script type="module" src="js/KeyboardState.js"></script> <!-- By Jerome Etienne: http://jetienne.com/ -->
+  <script type="module" src="js/KeyboardState.js"></script>
   <script type="module" src="scene.js"></script>
 
   <!-- Initialize HUD UI & Wire to Engine -->
@@ -182,7 +178,6 @@
 
     const engine = window.omniEngine;
 
-    // Helper: compute live session metrics from the engine's loaded candles/voxels
     function refreshStats() {
       if (!engine || !engine.candles?.length) return;
       const c = engine.candles;
@@ -200,7 +195,6 @@
       });
     }
 
-    // Helper: parse a standard TradingView / Yahoo Finance OHLCV CSV export into MarketData
     function loadTradingViewCSV(file) {
       Papa.parse(file, {
         header: true,
@@ -215,7 +209,6 @@
             if (r.low < minP) minP = r.low;
             if (r.high > maxP) maxP = r.high;
           }
-          // Keep voxel count fast even for 2-week 1-minute CSVs
           const targetRows = rows.length > 1500 ? 25 : 50;
           const rowStep = Math.max(0.25, (maxP - minP) / targetRows);
 
@@ -249,43 +242,48 @@
           const voxels = rawVoxels.map((v, id) => ({ ...v, id, normVolume: v.volume / maxV }));
 
           engine.loadMarketData({ candles, voxels, imbalances: [] });
+          window.omniUI.resetNavUI(false);
           refreshStats();
         }
       });
     }
 
-    // Wire all HUD controls directly to SceneManager
     window.omniUI = new UIManager({
       onFileUpload: (file) => loadTradingViewCSV(file),
       onModeChange: (mode) => engine?.setMode(mode),
-      onTimeframeChange: (tf) => { engine?.setTimeframe(tf); refreshStats(); },
-      onCameraPreset: (preset) => engine?.setCameraPreset(preset),
+      onTimeframeChange: (tf) => {
+        engine?.setTimeframe(tf);
+        window.omniUI.resetNavUI(false);
+        refreshStats();
+      },
+      onCameraPreset: (preset) => {
+        engine?.setCameraPreset(preset);
+        window.omniUI.resetNavUI(false);
+      },
       onToggleFVG: (show) => engine?.toggleFVG(show),
       onToggleGrid: (show) => engine?.toggleGrid(show),
       onToggleBloom: (enabled) => engine?.setBloom(enabled),
       onResetCamera: () => {
         engine?.resetCamera();
         window.omniUI.setActiveButton('cam-group', 'cam', 'iso');
+        window.omniUI.resetNavUI(false);
       },
       onPlaybackToggle: (playing) => engine?.setPlaying(playing),
       onSpeedChange: (speed) => engine?.setPlaybackSpeed(speed),
       onTimelineScrub: (pct) => engine?.setTimelineProgress(pct),
       onPanChange: (pct) => engine?.setPanProgress(pct),
       onZoomChange: (mult) => engine?.setZoomLevel(mult),
-      onScaleChange: (sx, sy) => engine?.setAxisScale(sx, sy)
+      onYScaleChange: (sy) => engine?.setYScale(sy)
     });
 
     if (engine) {
-      // Sync initial HUD states with engine defaults (candle mode, 5m timeframe)
       document.getElementById('mode-select').value = engine.mode;
       document.getElementById('tf-select').value = engine.timeframe;
       refreshStats();
 
-      // Sync timeline slider & Play/Pause button when using Spacebar / Arrow keys
       engine.onProgress((pct, ts) => window.omniUI.setTimelineUI(pct, ts));
       engine.onPlayStateChange((playing) => window.omniUI.setPlayingUI(playing));
 
-      // Hover tooltip + shader highlight + A3 measuring laser
       const raycaster = new VoxelRaycaster(
         engine.camera,
         engine.canvas,
@@ -299,7 +297,6 @@
         refreshStats();
       });
 
-      // Live FPS counter + Raycaster loop
       let frames = 0, fpsTimer = 0;
       engine.onUpdate((dt) => {
         raycaster.update();

@@ -75,26 +75,32 @@ export class UIManager {
       document.getElementById('zoom-val').textContent = `${(1 / val).toFixed(1)}x`;
       this.cb.onZoomChange?.(val);
     });
-    document.getElementById('xscale-slider')?.addEventListener('input', (e) => {
-      const val = Number(e.target.value);
-      document.getElementById('xscale-val').textContent = `${val.toFixed(1)}x`;
-      this.cb.onScaleChange?.(val, null);
-    });
     document.getElementById('yscale-slider')?.addEventListener('input', (e) => {
       const val = Number(e.target.value);
       document.getElementById('yscale-val').textContent = `${val.toFixed(1)}x`;
-      this.cb.onScaleChange?.(null, val);
+      this.cb.onYScaleChange?.(val);
     });
     document.getElementById('btn-reset-scale')?.addEventListener('click', () => {
-      document.getElementById('zoom-slider').value = 1;
-      document.getElementById('xscale-slider').value = 1;
-      document.getElementById('yscale-slider').value = 1;
-      document.getElementById('zoom-val').textContent = '1.0x';
-      document.getElementById('xscale-val').textContent = '1.0x';
-      document.getElementById('yscale-val').textContent = '1.0x';
-      this.cb.onScaleChange?.(1, 1);
+      this.resetNavUI(true);
+      this.cb.onYScaleChange?.(1);
       this.cb.onZoomChange?.(1);
+      this.cb.onPanChange?.(100);
     });
+  }
+
+  resetNavUI(includeYScale = true) {
+    const pan = document.getElementById('pan-slider');
+    const zoom = document.getElementById('zoom-slider');
+    const yscale = document.getElementById('yscale-slider');
+    if (pan) pan.value = 100;
+    if (zoom) {
+      zoom.value = 1;
+      document.getElementById('zoom-val').textContent = '1.0x';
+    }
+    if (includeYScale && yscale) {
+      yscale.value = 1;
+      document.getElementById('yscale-val').textContent = '1.0x';
+    }
   }
 
   _bindButtonGroup(groupId, dataAttr, callback) {

@@ -1,6 +1,6 @@
 // src/engine/sceneManager.js
 // Owner: Javier. Core Three.js scene, InstancedMesh voxel terrain, FVG boxes,
-// price/time axes, camera presets, and grid/FVG toggles.
+// price/time axes, camera presets, smooth pan/zoom/scale, and following volume profile.
 import * as THREE from '../../js/three.module.js';
 import { OrbitControls } from '../../js/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from '../../js/renderers/CSS2DRenderer.js';
@@ -53,6 +53,13 @@ export class SceneManager {
     this.controls.dampingFactor = 0.08;
     this.controls.screenSpacePanning = true;
 
+    // Cancel slider easing if the user grabs the scene directly with the mouse
+    this.controls.addEventListener('start', () => {
+      this._panTargetX = null;
+      this._zoomTargetDist = null;
+      this._tween = null;
+    });
+
     this.labelRenderer = new CSS2DRenderer();
     Object.assign(this.labelRenderer.domElement.style, {
       position: 'fixed', inset: '0', pointerEvents: 'none', zIndex: '5',
@@ -102,7 +109,9 @@ export class SceneManager {
     this.bounds = { center: new THREE.Vector3(), size: new THREE.Vector3(40, 30, MAX_DEPTH) };
 
     this._tween = null;
-    this._targetScale = new THREE.Vector2(1, 1);
+    this._targetScaleY = 1;
+    this._panTargetX = null;
+    this._zoomTargetDist = null;
     this._updateCallbacks = [];
     this.clock = new THREE.Clock();
 
@@ -122,11 +131,13 @@ export class SceneManager {
 
   setTimeframe(tf) {
     if (!TF_MINUTES[tf] || !this.sourceData) return;
-    const pct = this.getProgress();
     this.timeframe = tf;
-    this._applyData(false, pct);
-    if (this.playing) this._startFollow();
-    else this.setCameraPreset(this._preset || 'iso', true);
+    this.playing = false;
+    this._emitPlayState();
+    this.revealCols = Infinity; // Always show up to the most recent bar on TF switch
+    this._applyData(false, 100);
+    // Always snap to the right side (most recent price + volume profile bars)
+    this.setCameraPreset(this._preset || 'iso', true);
   }
 
   onRebuild(fn) { this._listeners.rebuild.push(fn); }
@@ -590,6 +601,9 @@ export class SceneManager {
 
   setCameraPreset(preset, instant = false, fit = null) {
     this._preset = preset;
+    this._panTargetX = null;
+    this._zoomTargetDist = null;
+
     if (!fit && this.numCols > FOLLOW_COLS) {
       fit = this._followFit(Math.floor(Math.min(this.revealCols, this.numCols)));
       this._following = true;
@@ -639,6 +653,7 @@ export class SceneManager {
     this.timeAxis.children.forEach((l) => { l.visible = showTime; });
 
     this._baseZoomDist = position.distanceTo(target);
+    this._lastShiftX = shiftX;
 
     if (instant) {
       this.camera.position.copy(position);
@@ -663,45 +678,57 @@ export class SceneManager {
   }
 
   /**
-   * Scroll horizontally through multi-day / 2-week datasets (0 = oldest bar, 100 = newest bar).
+   * Smoothly scroll horizontally through multi-day / 2-week datasets (0 = oldest, 100 = most recent).
    */
   setPanProgress(pct) {
     if (!this.numCols) return;
     this._following = false;
     this._tween = null;
 
-    const scaleX = this.dataRoot.scale.x || 1;
-    const totalWidth = this.numCols * this.colW * scaleX;
-    const leftEdgeX = this.dataRoot.position.x * scaleX;
-    const targetX = leftEdgeX + (Math.max(0, Math.min(100, pct)) / 100) * totalWidth;
-
-    const dx = targetX - this.controls.target.x;
-    this.camera.position.x += dx;
-    this.controls.target.x += dx;
-    this.controls.update();
+    const win = Math.min(this.numCols, FOLLOW_COLS);
+    const minCenter = this._followFit(win).centerX;
+    const maxCenter = this._followFit(this.numCols).centerX;
+    const t = Math.max(0, Math.min(100, pct)) / 100;
+    const shiftX = this._lastShiftX || 0;
+    this._panTargetX = THREE.MathUtils.lerp(minCenter, maxCenter, t) + shiftX;
   }
 
   /**
-   * Zoom in or out along the current camera angle (0.25 = close up, 2.5 = zoomed out).
+   * Smoothly zoom in or out along the current camera angle (0.25 = close up, 2.5 = zoomed out).
    */
   setZoomLevel(mult) {
     this._tween = null;
     if (!this._baseZoomDist) {
       this._baseZoomDist = this.camera.position.distanceTo(this.controls.target) || 100;
     }
-    const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target).normalize();
-    const newDist = Math.max(5, this._baseZoomDist * mult);
-    this.camera.position.copy(this.controls.target).addScaledVector(dir, newDist);
-    this.controls.update();
+    this._zoomTargetDist = Math.max(5, this._baseZoomDist * mult);
   }
 
   /**
-   * TradingView-style X (width) and Y (height) stretching without rebuilding meshes.
+   * Smooth TradingView-style Y (height) stretching without rebuilding meshes.
    */
-  setAxisScale(scaleX, scaleY) {
-if (scaleX != null) this._targetScale.x = scaleX;
-if (scaleY != null) this._targetScale.y = scaleY;
-}
+  setYScale(scaleY) {
+    if (scaleY != null) this._targetScaleY = scaleY;
+  }
+
+  // Slides the volume profile bars and price axis to stay on the right edge as you pan backward
+  _syncRightEdgeToCamera() {
+    if (!this.numCols || this.playing) return;
+    if (this.numCols <= FOLLOW_COLS) {
+      this.priceAxis.position.x = 0;
+      if (this._profile) this._profile.mesh.position.x = 0;
+      return;
+    }
+    const win = Math.min(this.numCols, FOLLOW_COLS);
+    const extra = PROFILE_GAP + PROFILE_LEN + LABEL_SPACE;
+    const shiftX = this._lastShiftX || 0;
+    const localCenter = (this.controls.target.x - shiftX) - this.dataRoot.position.x;
+    const rightCol = THREE.MathUtils.clamp((localCenter - extra / 2) / this.colW + win / 2 + 0.5, win, this.numCols);
+    const edgeShift = (rightCol - this.numCols) * this.colW;
+
+    this.priceAxis.position.x = edgeShift;
+    if (this._profile) this._profile.mesh.position.x = edgeShift;
+  }
 
   _followFit(k) {
     const win = Math.min(this.numCols, FOLLOW_COLS);
@@ -753,15 +780,37 @@ if (scaleY != null) this._targetScale.y = scaleY;
 
     this._stepCameraTween(dt);
     this._stepPlayback(dt);
+
+    // Smooth exponential damping for Y-scale, History Pan, and Zoom
     const ease = 1 - Math.exp(-7 * dt);
-    this.dataRoot.scale.x += (this._targetScale.x - this.dataRoot.scale.x) * ease;
-    this.dataRoot.scale.y += (this._targetScale.y - this.dataRoot.scale.y) * ease;
+    this.dataRoot.scale.y += (this._targetScaleY - this.dataRoot.scale.y) * ease;
+
+    if (this._panTargetX !== null) {
+      const dx = (this._panTargetX - this.controls.target.x) * ease;
+      this.camera.position.x += dx;
+      this.controls.target.x += dx;
+      if (Math.abs(this._panTargetX - this.controls.target.x) < 0.01) this._panTargetX = null;
+    }
+
+    if (this._zoomTargetDist !== null) {
+      const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+      const curDist = dir.length();
+      if (curDist > 1e-4) {
+        const nextDist = curDist + (this._zoomTargetDist - curDist) * ease;
+        dir.normalize().multiplyScalar(nextDist);
+        this.camera.position.copy(this.controls.target).add(dir);
+        if (Math.abs(this._zoomTargetDist - nextDist) < 0.05) this._zoomTargetDist = null;
+      }
+    }
+
     const k = this.keyboard;
     const dx = (k.pressed('d') ? 1 : 0) - (k.pressed('a') ? 1 : 0);
     const dy = (k.pressed('w') ? 1 : 0) - (k.pressed('s') ? 1 : 0);
     const dz = (k.pressed('e') ? 1 : 0) - (k.pressed('q') ? 1 : 0);
     if ((dx || dy || dz) && !this._typing()) {
       this._tween = null;
+      this._panTargetX = null;
+      this._zoomTargetDist = null;
       const dist = this.camera.position.distanceTo(this.controls.target);
       const step = dist * 0.2 * dt * (k.pressed('shift') ? 3 : 1);
       const move = new THREE.Vector3(dx, dy, dz).multiplyScalar(step);
@@ -770,6 +819,8 @@ if (scaleY != null) this._targetScale.y = scaleY;
     }
 
     this.controls.update();
+    this._syncRightEdgeToCamera();
+
     if (this.orb.group.visible) this.orb.group.getWorldPosition(this._prox.uOrbPos.value);
     else this._prox.uOrbPos.value.set(1e6, 1e6, 1e6);
     this.laser.material.uniforms.uTime.value = t;
