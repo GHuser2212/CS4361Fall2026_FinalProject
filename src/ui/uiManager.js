@@ -16,6 +16,7 @@ export class UIManager {
       if (file) {
         this.setDataStatus('HISTORICAL CSV', true);
         this.cb.onFileUpload?.(file);
+        e.target.value = ''; // Allows re-uploading the same file or another CSV immediately
       }
     });
 

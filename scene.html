@@ -226,8 +226,9 @@
         header: true,
         dynamicTyping: true,
         skipEmptyLines: true,
+        transformHeader: (h) => h.trim().toLowerCase(),
         complete: (results) => {
-          const rows = results.data.filter(r => r.open != null && r.close != null);
+          const rows = results.data.filter(r => r.open != null && r.close != null && !Number.isNaN(r.open));
           if (!rows.length) return alert('CSV missing OHLC columns (open, high, low, close).');
 
           let minP = Infinity, maxP = -Infinity;
@@ -240,11 +241,13 @@
 
           const candles = [];
           const rawVoxels = [];
+          let maxV = 1;
+
           rows.forEach((r, x) => {
-            const vol = Number(r.Volume ?? r.volume ?? 100);
+            const vol = Number(r.volume ?? r.vol ?? 100) || 100;
             const range = Math.max(0.01, r.high - r.low);
             const delta = Math.max(-1, Math.min(1, ((r.close - r.open) / range) * 1.2));
-            const rawTime = String(r.time ?? r.Date ?? r.timestamp ?? `09:${String(x % 60).padStart(2, '0')}:00`);
+            const rawTime = String(r.time ?? r.date ?? r.datetime ?? r.timestamp ?? `09:${String(x % 60).padStart(2, '0')}:00`);
             const tsMatch = rawTime.match(/\d{2}:\d{2}(:\d{2})?/);
             const timestamp = tsMatch ? tsMatch[0] : rawTime.slice(-8);
 
@@ -253,10 +256,13 @@
             const rLo = Math.floor((r.low - minP) / rowStep);
             const rHi = Math.max(rLo, Math.ceil((r.high - minP) / rowStep));
             const count = rHi - rLo + 1;
+            const cellVol = Math.round(vol / count);
+            if (cellVol > maxV) maxV = cellVol;
+
             for (let z = rLo; z <= rHi; z++) {
               rawVoxels.push({
                 x, z,
-                volume: Math.round(vol / count),
+                volume: cellVol,
                 delta,
                 price: minP + z * rowStep,
                 timestamp
@@ -264,7 +270,6 @@
             }
           });
 
-          const maxV = Math.max(...rawVoxels.map(v => v.volume), 1);
           const voxels = rawVoxels.map((v, id) => ({ ...v, id, normVolume: v.volume / maxV }));
 
           window.omniUI.setTicker(formatTickerFromFilename(file.name));
