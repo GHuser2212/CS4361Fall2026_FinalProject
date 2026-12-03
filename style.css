@@ -182,6 +182,12 @@ body.zen-mode #zen-hint { opacity: 1; }
   box-shadow: 0 0 14px rgba(191, 90, 242, 0.45);
 }
 
+/* Status badge pulses while the live feed is streaming (Wahid / data) */
+.status-pill.streaming { animation: live-pulse 1.6s ease-in-out infinite; }
+@keyframes live-pulse {
+  50% { box-shadow: 0 0 10px rgba(0, 255, 157, 0.45); }
+}
+
 .btn-group { display: flex; }
 .btn-group .hud-btn { border-right: none; }
 .btn-group .hud-btn:last-child { border-right: 1px solid var(--border-subtle); }
@@ -376,3 +382,9 @@ body.zen-mode #zen-hint { opacity: 1; }
 }
 .slider-label-row strong { color: var(--cyan); }
 .hud-slider { width: 100%; accent-color: var(--cyan); cursor: pointer; }
+/* Narrow screens (live-data branch): the top bar needs about 1460px. Below that the dataset
+   menu and LOAD CSV were off screen; let the bar scroll sideways instead. No change on wider screens. */
+@media (max-width: 1500px) {
+  #top-bar { overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+  #top-bar > * { flex-shrink: 0; }
+}

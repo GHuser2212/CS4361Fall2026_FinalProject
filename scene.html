@@ -77,14 +77,35 @@
       <button id="btn-cinematic" class="hud-btn">✦ CINEMATIC</button>
       <button id="btn-reset-cam" class="hud-btn">RESET</button>
 
-      <select id="preset-select" class="hud-select" title="Switch built-in market dataset">
-        <option value="nq_volatile">NQ1! Volatile</option>
-        <option value="es_trend">ES1! Trend</option>
-        <option value="nq_sweep">NQ1! Sweep</option>
+      <select id="preset-select" class="hud-select" title="Data source: simulated, real NQ/ES sample CSVs, or a live real-time feed">
+        <optgroup label="Simulated">
+          <option value="nq_volatile">NQ1! Volatile</option>
+          <option value="es_trend">ES1! Trend</option>
+          <option value="nq_sweep">NQ1! Sweep</option>
+        </optgroup>
+        <optgroup label="Real data (sample CSVs, Dec 2026)">
+          <option value="sample:data/samples/NQ1_1m_2026-12-01_RTH.csv">NQ1! 1M real</option>
+          <option value="sample:data/samples/ES1_1m_2026-12-01_RTH.csv">ES1! 1M real</option>
+          <option value="sample:data/samples/NQ1_5m_2026-11-30_to_12-02_RTH.csv">NQ1! 5M real</option>
+        </optgroup>
+        <optgroup label="Live (real-time, 1M bars)">
+          <option value="live:BTC">● BTC LIVE</option>
+          <option value="live:ETH">● ETH LIVE</option>
+          <option value="live:SOL">● SOL LIVE</option>
+        </optgroup>
+        <!-- Futures/stocks via Yahoo need `python3 server.py` (see the header of server.py) -->
+        <optgroup label="Live futures (10-min delay)">
+          <option value="live:NQ">● NQ1! LIVE</option>
+          <option value="live:ES">● ES1! LIVE</option>
+        </optgroup>
+        <optgroup label="Live stocks (real-time)">
+          <option value="live:QQQ">● QQQ LIVE</option>
+          <option value="live:SPY">● SPY LIVE</option>
+        </optgroup>
       </select>
 
-      <label for="csv-upload" class="hud-btn primary-btn">LOAD CSV</label>
-      <input type="file" id="csv-upload" accept=".csv" hidden />
+      <label for="csv-upload" class="hud-btn primary-btn" title="Load a CSV (or drop one anywhere on the page)">LOAD CSV</label>
+      <input type="file" id="csv-upload" accept=".csv,.txt,text/csv" hidden />
     </div>
   </header>
 
@@ -286,8 +307,14 @@
     import { VoxelRaycaster } from './src/ui/raycaster.js';
     import { createPresetMarketData, BUILTIN_PRESETS } from './src/engine/mockData.js';
     import { PaperTrader, detectPointValue } from './src/logic/paperTrader.js';
+    import { TF_MINUTES } from './src/engine/timeframe.js';
+    import { parseMarketCSV, loadMarketCSVFromUrl } from './src/data/dataParser.js';
+    import { LiveFeed } from './src/data/liveFeed.js';
+    import { MarketFeed, isMarketSymbol } from './src/data/marketFeed.js';
 
     const engine = window.omniEngine;
+    const tfSelect = document.getElementById('tf-select');
+
     const trader = new PaperTrader(50000, 20);
     window.omniTrader = trader;
 
@@ -379,97 +406,163 @@
       if (stats) window.omniUI.updateStats(stats);
     }
 
-    function formatTickerFromFilename(filename) {
-      const clean = filename.replace(/\.csv$/i, '').replace(/[_-]+/g, ' ').trim().toUpperCase();
-      return `${clean || 'CUSTOM'} // HISTORICAL`;
+    // ---------------------------------------------------------- data loading (Wahid)
+
+    // TF buttons smaller than the data's own bar size would show empty columns, so turn them off.
+    function setTimeframeFloor(minutes = 1) {
+      for (const opt of tfSelect.options) opt.disabled = TF_MINUTES[opt.value] < minutes;
     }
 
-    function loadTradingViewCSV(file) {
-      Papa.parse(file, {
-        header: true,
-        dynamicTyping: true,
-        skipEmptyLines: true,
-        transformHeader: (h) => h.trim().toLowerCase(),
-        complete: (results) => {
-          const rows = results.data.filter(r => r.open != null && r.close != null && !Number.isNaN(r.open));
-          if (!rows.length) return alert('CSV missing OHLC columns (open, high, low, close).');
+    // Load MarketData; switch TF up to the file's own bar size if the current one is smaller,
+    // and put the user's TF back when the next dataset allows it again.
+    let autoRaisedFrom = null;
+    function showMarketData(data, ticker, instrument = ticker) {
+      const { meta } = data;
+      // Paper trader: match $/point to the instrument (NQ, ES, MNQ...)
+      const ptVal = detectPointValue(instrument || '');
+      document.getElementById('pt-ptval').value = ptVal;
+      trader.setAccountConfig(trader.startingBalance, ptVal);
+      const step = meta?.stepMinutes ?? 1;
+      setTimeframeFloor(step);
+      if (autoRaisedFrom && TF_MINUTES[autoRaisedFrom] >= step) {
+        engine.timeframe = autoRaisedFrom;
+        autoRaisedFrom = null;
+      }
+      if (TF_MINUTES[engine.timeframe] < step) {
+        autoRaisedFrom ??= engine.timeframe;
+        engine.timeframe = meta.timeframe;
+      }
+      tfSelect.value = engine.timeframe;
+      if (ticker) window.omniUI.setTicker(ticker);
+      engine.loadMarketData(data);
+      window.omniUI.resetNavUI(false);
+      refreshStats();
+      const latest = engine.getLatestCandle();
+      if (latest) trader.onCandle(latest);
+      if (meta) console.info('[dataParser] loaded', meta);
+    }
 
-          let minP = Infinity, maxP = -Infinity;
-          for (const r of rows) {
-            if (r.low < minP) minP = r.low;
-            if (r.high > maxP) maxP = r.high;
-          }
-          const targetRows = rows.length > 1500 ? 25 : 50;
-          const rowStep = Math.max(0.25, (maxP - minP) / targetRows);
+    function describeCSV(meta) {
+      // Unusual bar sizes (2h, 4h, 10m...) are grouped into the next TF up; say so
+      const note = meta.exactTimeframe ? '' : ` · ${Math.round(meta.intervalMinutes)}MIN BARS`;
+      return `${meta.symbol} // HISTORICAL${note}`;
+    }
 
-          const candles = [];
-          const rawVoxels = [];
-          let maxV = 1;
-
-          rows.forEach((r, x) => {
-            const vol = Number(r.volume ?? r.vol ?? 100) || 100;
-            const range = Math.max(0.01, r.high - r.low);
-            const delta = Math.max(-1, Math.min(1, ((r.close - r.open) / range) * 1.2));
-            const rawTime = String(r.time ?? r.date ?? r.datetime ?? r.timestamp ?? `09:${String(x % 60).padStart(2, '0')}:00`);
-            const tsMatch = rawTime.match(/\d{2}:\d{2}(:\d{2})?/);
-            const timestamp = tsMatch ? tsMatch[0] : rawTime.slice(-8);
-
-            candles.push({ x, open: r.open, high: r.high, low: r.low, close: r.close, volume: vol, delta, timestamp });
-
-            const rLo = Math.floor((r.low - minP) / rowStep);
-            const rHi = Math.max(rLo, Math.ceil((r.high - minP) / rowStep));
-            const count = rHi - rLo + 1;
-            const cellVol = Math.round(vol / count);
-            if (cellVol > maxV) maxV = cellVol;
-
-            for (let z = rLo; z <= rHi; z++) {
-              rawVoxels.push({
-                x, z,
-                volume: cellVol,
-                delta,
-                price: minP + z * rowStep,
-                timestamp
-              });
-            }
-          });
-
-          const voxels = rawVoxels.map((v, id) => ({ ...v, id, normVolume: v.volume / maxV }));
-
-          const tickerLabel = formatTickerFromFilename(file.name);
-          window.omniUI.setTicker(tickerLabel);
-
-          // Auto-detect instrument $/point and always start uploaded CSVs on 1H timeframe
-          const ptVal = detectPointValue(file.name);
-          document.getElementById('pt-ptval').value = ptVal;
-          trader.setAccountConfig(trader.startingBalance, ptVal);
-
+    async function loadCSV(fileOrUrl) {
+      stopLive();
+      try {
+        const data = typeof fileOrUrl === 'string'
+          ? await loadMarketCSVFromUrl(fileOrUrl)
+          : await parseMarketCSV(fileOrUrl);
+        if (typeof fileOrUrl !== 'string') {
+          // Uploaded CSVs always start on 1H (raised further if the file's bars are bigger)
+          autoRaisedFrom = null;
           engine.timeframe = '1h';
-          document.getElementById('tf-select').value = '1h';
-          engine.loadMarketData({ candles, voxels, imbalances: [] });
-          window.omniUI.resetNavUI(false);
-          refreshStats();
-          const latest = engine.getLatestCandle();
-          if (latest) trader.onCandle(latest);
         }
-      });
+        const name = typeof fileOrUrl === 'string' ? fileOrUrl.split('/').pop() : fileOrUrl.name;
+        showMarketData(data, describeCSV(data.meta), `${data.meta.symbol ?? ''} ${name}`);
+        const badge = document.getElementById('data-status-badge');
+        window.omniUI.setDataStatus(typeof fileOrUrl === 'string' ? 'REAL SAMPLE' : 'HISTORICAL CSV', true);
+        badge.title = `${data.meta.bars.toLocaleString()} bars · delta: ${data.meta.deltaSource}` +
+          (data.meta.report?.skipped ? ` · ${data.meta.report.skipped} rows skipped` : '');
+      } catch (err) {
+        console.error('[dataParser]', err);
+        window.omniUI.setDataStatus('LOAD FAILED', false);
+        alert(`Could not load that CSV:\n${err.message || err}`);
+      }
     }
+
+    // Drop a CSV anywhere on the page
+    window.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+    window.addEventListener('drop', (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      e.preventDefault();
+      if (!/\.(csv|txt)$/i.test(file.name)) return alert('Drop a .csv file.');
+      loadCSV(file);
+    });
+
+    // ---------------------------------------------------------- live feed (Wahid)
+
+    // Picked from the dataset dropdown ("● BTC LIVE"); picking any other source stops it.
+    const statusBadge = document.getElementById('data-status-badge');
+    let live = null;
+    let liveHeld = false;
+
+    // Update the chart without resetting the camera
+    function applyLiveUpdate(data) {
+      engine.updateMarketData(data);
+    }
+
+    // Don't yank the chart while someone is replaying or looking back in history
+    const atLiveEdge = () => !engine.playing && !engine.cinematic && engine.getProgress() >= 99.5;
+
+    function stopLive() {
+      if (!live) return;
+      const feed = live;
+      live = null;
+      feed.stop();
+      statusBadge.classList.remove('streaming');
+    }
+
+    function startLive(symbol = 'BTC') {
+      stopLive();
+      // Crypto streams straight from the exchanges; NQ/ES/stocks come from Yahoo via server.py
+      const yahoo = isMarketSymbol(symbol);
+      const Feed = yahoo ? MarketFeed : LiveFeed;
+      const feed = new Feed({
+        symbol,
+        onStatus: (s) => {
+          if (live !== feed) return;
+          statusBadge.classList.toggle('streaming', s.state === 'live');
+          if (s.state === 'connecting') window.omniUI.setDataStatus('CONNECTING…', false);
+          else if (s.state === 'live') window.omniUI.setDataStatus(`LIVE · ${s.provider}`, true);
+          else if (s.state === 'closed') window.omniUI.setDataStatus(`MARKET CLOSED · ${s.provider}`, true);
+          else if (s.state === 'reconnecting') window.omniUI.setDataStatus('RECONNECTING…', false);
+          else if (s.state === 'error') {
+            console.error('[liveFeed]', s.message);
+            stopLive();
+            window.omniUI.setDataStatus('LIVE UNAVAILABLE', false);
+            alert(yahoo ? s.message
+              : `${s.message}\n\nCheck the internet connection, or that the page is served over http(s).`);
+          }
+        },
+        onData: (data, info) => {
+          if (live !== feed) return;
+          if (info.first) {
+            showMarketData(data, `${info.symbol} // LIVE 1M · ${info.provider}`, info.symbol);
+            return;
+          }
+          if (!atLiveEdge()) {
+            if (!liveHeld) window.omniUI.setDataStatus('LIVE · HELD', false);
+            liveHeld = true;
+            return;
+          }
+          if (liveHeld) window.omniUI.setDataStatus(`LIVE · ${info.provider}`, true);
+          liveHeld = false;
+          applyLiveUpdate(data);
+          refreshStats();
+        },
+      });
+      live = feed;
+      liveHeld = false;
+      feed.start();
+    }
+
+    // Console helpers: omniLive.start('ETH'), omniLive.stop(), omniLive.feed.bars
+    window.omniLive = { start: startLive, stop: stopLive, get feed() { return live; } };
 
     window.omniUI = new UIManager({
-      onFileUpload: (file) => loadTradingViewCSV(file),
+      onFileUpload: (file) => loadCSV(file),
       onPresetChange: (presetId) => {
-        const cfg = BUILTIN_PRESETS[presetId];
-        if (cfg) {
-          window.omniUI.setTicker(cfg.label);
-          const ptVal = detectPointValue(cfg.label);
-          document.getElementById('pt-ptval').value = ptVal;
-          trader.setAccountConfig(trader.startingBalance, ptVal);
-        }
-        engine?.loadMarketData(createPresetMarketData(presetId));
-        window.omniUI.resetNavUI(false);
-        refreshStats();
+        if (presetId.startsWith('sample:')) return loadCSV(presetId.slice(7));
+        if (presetId.startsWith('live:')) return startLive(presetId.slice(5));
+        stopLive();
+        showMarketData(createPresetMarketData(presetId), BUILTIN_PRESETS[presetId]?.label);
       },
       onModeChange: (mode) => engine?.setMode(mode),
       onTimeframeChange: (tf) => {
+        autoRaisedFrom = null; // user picked one themselves
         engine?.setTimeframe(tf);
         window.omniUI.resetNavUI(false);
         refreshStats();

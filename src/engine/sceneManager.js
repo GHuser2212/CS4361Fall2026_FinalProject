@@ -154,6 +154,14 @@ export class SceneManager {
     return this._applyData(true);
   }
 
+  // Swap in new data (e.g. a live-feed tick) without resetting the camera, timeframe,
+  // pan or play state. The view stays pinned to the newest bar.
+  updateMarketData(data) {
+    if (!this.sourceData) return this.loadMarketData(data);
+    this.sourceData = data;
+    return this._applyData(false, 100);
+  }
+
   setTimeframe(tf) {
     if (!TF_MINUTES[tf] || !this.sourceData) return;
     this.timeframe = tf;
@@ -681,19 +689,30 @@ export class SceneManager {
     };
     const factor = TF_MINUTES[this.timeframe];
     const src = this.sourceData?.candles;
-    if (factor <= 1 || !src) return grow(full, f);
+    // Source bar size in minutes (5 for a 5-minute CSV); x is in minutes either way
+    const step = Math.max(1, this.sourceData?.meta?.stepMinutes ?? 1);
+    if (factor <= step || !src) return grow(full, f);
 
-    if (!this._srcByX || this._srcByXFor !== src) {
-      this._srcByX = new Map(src.map((c) => [c.x, c]));
-      this._srcByXFor = src;
+    // Source bars grouped by column, in time order
+    if (!this._srcByCol || this._srcByColFor !== src || this._srcByColFactor !== factor) {
+      this._srcByCol = new Map();
+      for (const c of [...src].sort((a, b) => a.x - b.x)) {
+        const col = Math.floor(c.x / factor);
+        if (!this._srcByCol.has(col)) this._srcByCol.set(col, []);
+        this._srcByCol.get(col).push(c);
+      }
+      this._srcByColFor = src;
+      this._srcByColFactor = factor;
     }
-    const t = f * factor;
-    const done = Math.floor(t);
+    const t = f * factor; // minutes elapsed in this column
     const start = k * factor;
     const parts = [];
-    for (let i = 0; i < done; i++) { const c = this._srcByX.get(start + i); if (c) parts.push(c); }
-    const cur = this._srcByX.get(start + done);
-    if (cur) parts.push(grow(cur, t - done));
+    for (const c of this._srcByCol.get(k) || []) {
+      const m = c.x - start;
+      if (m + step <= t) parts.push(c);
+      else if (m <= t) parts.push(grow(c, (t - m) / step));
+      else break;
+    }
     if (!parts.length) return grow(full, 0);
     return {
       ...full,
