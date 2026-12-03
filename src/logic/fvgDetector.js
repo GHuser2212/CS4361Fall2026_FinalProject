@@ -1,8 +1,7 @@
 // src/logic/fvgDetector.js
-// Owner: Kai. Scans candles for Fair Value Gaps, detects iFVG flips,
-// and keeps only the most recent zones so charts stay clean.
+// Owner: Kai. Scans candles for Fair Value Gaps and detects iFVG flips across the full history.
 
-export function detectFVGs(candles, minGap = 1.5, maxZones = 10) {
+export function detectFVGs(candles, minGap = 1.5, maxZones = 250) {
   if (!candles || candles.length < 3) return [];
 
   let minP = Infinity, maxP = -Infinity;
@@ -56,8 +55,6 @@ export function detectFVGs(candles, minGap = 1.5, maxZones = 10) {
     imbalances.push(gap);
   }
 
-  // Only keep the most recent FVGs (sorted newest first)
-  return imbalances
-    .sort((a, b) => b.endX - a.endX)
-    .slice(0, maxZones);
+  // Keep up to 250 zones chronologically so replay/history pan can show rolling recent FVGs
+  return imbalances.slice(-maxZones);
 }

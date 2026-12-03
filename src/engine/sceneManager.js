@@ -452,9 +452,28 @@ export class SceneManager {
     this._currentEdgeCol = edgeCol;
     this._updateVolumeProfile(this.colStart[k], (Math.max(k, 1) - 0.5) * this.colW);
 
+    // Rolling window: show only the 8 most recent FVGs relative to current bar k
+    const MAX_VISIBLE_FVGS = 8;
+    const eligibleFVGs = [];
     for (const box of this.fvgGroup.children) {
       const g = box.userData.fvg;
-      box.visible = k > g.endX;
+      if (k > g.endX) {
+        eligibleFVGs.push(box);
+      } else {
+        box.visible = false;
+      }
+    }
+
+    eligibleFVGs.sort((a, b) => b.userData.fvg.endX - a.userData.fvg.endX);
+
+    for (let i = 0; i < eligibleFVGs.length; i++) {
+      const box = eligibleFVGs[i];
+      if (i >= MAX_VISIBLE_FVGS) {
+        box.visible = false;
+        continue;
+      }
+      box.visible = true;
+      const g = box.userData.fvg;
       const inverted = g.invertedX != null && g.invertedX < k;
       const filled = g.filledX != null && g.filledX < k;
       const end = (filled && !inverted) ? g.filledX : Math.max(g.endX, k - 1);
