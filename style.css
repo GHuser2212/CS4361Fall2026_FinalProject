@@ -45,7 +45,8 @@ body {
 /* Zen Mode (Press H) */
 body.zen-mode #top-bar,
 body.zen-mode #side-panel,
-body.zen-mode #bottom-bar {
+body.zen-mode #bottom-bar,
+body.zen-mode #trade-panel {
   opacity: 0;
   pointer-events: none;
   transform: translateY(-6px);
@@ -66,9 +67,7 @@ body.zen-mode #bottom-bar {
   pointer-events: none;
   transition: opacity 0.35s ease;
 }
-body.zen-mode #zen-hint {
-  opacity: 1;
-}
+body.zen-mode #zen-hint { opacity: 1; }
 
 /* Top Control Bar */
 #top-bar {
@@ -128,17 +127,18 @@ body.zen-mode #zen-hint {
 }
 
 /* Inputs & Buttons */
-.hud-select, .hud-btn {
+.hud-select, .hud-btn, .hud-input {
   background: rgba(15, 23, 38, 0.85);
   color: var(--text-main);
   border: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-size: 11px;
   padding: 5px 8px;
-  cursor: pointer;
   transition: all 0.15s ease;
-  white-space: nowrap;
 }
+.hud-select, .hud-btn { cursor: pointer; white-space: nowrap; }
+.hud-input { width: 100%; outline: none; }
+.hud-input:focus { border-color: var(--cyan); }
 
 .hud-btn:hover, .hud-select:hover {
   border-color: var(--border-bright);
@@ -158,6 +158,22 @@ body.zen-mode #zen-hint {
   font-weight: 700;
 }
 .primary-btn:hover { background: var(--cyan); color: #06090f; }
+
+.buy-btn {
+  background: rgba(0, 255, 157, 0.15);
+  border-color: var(--bull);
+  color: var(--bull);
+  font-weight: 700;
+}
+.buy-btn:hover { background: var(--bull); color: #06090f; }
+
+.sell-btn {
+  background: rgba(255, 42, 95, 0.15);
+  border-color: var(--bear);
+  color: var(--bear);
+  font-weight: 700;
+}
+.sell-btn:hover { background: var(--bear); color: #06090f; }
 
 .cinematic-active {
   background: rgba(191, 90, 242, 0.25);
@@ -191,6 +207,73 @@ body.zen-mode #zen-hint {
   padding: 14px;
   max-height: calc(100vh - 150px);
   overflow-y: auto;
+}
+
+/* Bottom-Right Paper Trading Panel */
+#trade-panel {
+  position: fixed;
+  bottom: 70px;
+  right: 14px;
+  width: 255px;
+  padding: 12px;
+  max-height: calc(100vh - 160px);
+  overflow-y: auto;
+}
+
+.trade-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.trade-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.trade-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.trade-field label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-muted);
+}
+
+.trade-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.pos-box {
+  margin-top: 8px;
+  padding: 8px;
+  background: rgba(6, 9, 15, 0.65);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.order-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 4px 6px;
+  background: rgba(15, 23, 38, 0.7);
+  border: 1px solid var(--border-subtle);
+  margin-top: 4px;
 }
 
 .panel-header {
@@ -282,16 +365,8 @@ body.zen-mode #zen-hint {
 .tooltip-row span { color: var(--text-muted); }
 
 /* Chart Navigation & Axis Scale Sliders */
-.scale-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.slider-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
+.scale-controls { display: flex; flex-direction: column; gap: 8px; }
+.slider-row { display: flex; flex-direction: column; gap: 3px; }
 .slider-label-row {
   display: flex;
   justify-content: space-between;
@@ -299,11 +374,5 @@ body.zen-mode #zen-hint {
   font-size: 10px;
   color: var(--text-muted);
 }
-.slider-label-row strong {
-  color: var(--cyan);
-}
-.hud-slider {
-  width: 100%;
-  accent-color: var(--cyan);
-  cursor: pointer;
-}
+.slider-label-row strong { color: var(--cyan); }
+.hud-slider { width: 100%; accent-color: var(--cyan); cursor: pointer; }

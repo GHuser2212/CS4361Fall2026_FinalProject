@@ -162,6 +162,83 @@
     </div>
   </aside>
 
+  <!-- BOTTOM-RIGHT PANEL: PAPER TRADING SIMULATOR -->
+  <aside id="trade-panel" class="glass-panel">
+    <div class="trade-header-row">
+      <div class="panel-header" style="margin-bottom:0;">04 // PAPER TRADER</div>
+      <button id="btn-trade-reset" class="hud-btn" style="padding:2px 6px;font-size:9px;">RESET</button>
+    </div>
+
+    <div class="stats-grid" style="margin-bottom:10px;">
+      <div class="stat-item">
+        <span class="stat-label">EQUITY</span>
+        <span id="pt-equity" class="stat-val accent-cyan">$50,000.00</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">UNREALIZED P&amp;L</span>
+        <span id="pt-upnl" class="stat-val">$0.00</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">BALANCE</span>
+        <span id="pt-balance" class="stat-val">$50,000.00</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">REALIZED P&amp;L</span>
+        <span id="pt-rpnl" class="stat-val">$0.00</span>
+      </div>
+    </div>
+
+    <div class="trade-grid">
+      <div class="trade-field">
+        <label>START CAPITAL ($)</label>
+        <input type="number" id="pt-capital" class="hud-input" value="50000" step="5000" />
+      </div>
+      <div class="trade-field">
+        <label>$ / POINT</label>
+        <input type="number" id="pt-ptval" class="hud-input" value="20" step="1" />
+      </div>
+      <div class="trade-field">
+        <label>ORDER TYPE</label>
+        <select id="pt-type" class="hud-select">
+          <option value="market">MARKET</option>
+          <option value="limit">LIMIT</option>
+          <option value="stop">STOP</option>
+        </select>
+      </div>
+      <div class="trade-field">
+        <label>QTY / LOTS</label>
+        <input type="number" id="pt-qty" class="hud-input" value="1" min="0.01" step="1" />
+      </div>
+      <div class="trade-field" id="pt-price-wrap" style="grid-column:span 2;display:none;">
+        <label>LIMIT / STOP PRICE</label>
+        <input type="number" id="pt-price" class="hud-input" placeholder="e.g. 18450.00" step="0.25" />
+      </div>
+      <div class="trade-field">
+        <label>STOP LOSS (SL)</label>
+        <input type="number" id="pt-sl" class="hud-input" placeholder="Optional" step="0.25" />
+      </div>
+      <div class="trade-field">
+        <label>TAKE PROFIT (TP)</label>
+        <input type="number" id="pt-tp" class="hud-input" placeholder="Optional" step="0.25" />
+      </div>
+    </div>
+
+    <div class="trade-actions">
+      <button id="btn-buy" class="hud-btn buy-btn">▲ BUY / LONG</button>
+      <button id="btn-sell" class="hud-btn sell-btn">▼ SELL / SHORT</button>
+    </div>
+
+    <div id="pt-pos-box" class="pos-box" style="display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong id="pt-pos-title" class="bull">LONG 1 @ 0.00</strong>
+        <button id="btn-close-pos" class="hud-btn" style="padding:2px 6px;font-size:9px;">CLOSE</button>
+      </div>
+      <div id="pt-pos-levels" style="color:var(--text-muted);font-size:9px;">SL: -- | TP: --</div>
+    </div>
+
+    <div id="pt-orders-list"></div>
+  </aside>
+
   <!-- BOTTOM TIMELINE / PLAYBACK BAR -->
   <footer id="bottom-bar" class="glass-panel">
     <div class="playback-controls">
@@ -203,13 +280,99 @@
   <script type="module" src="js/KeyboardState.js"></script>
   <script type="module" src="scene.js"></script>
 
-  <!-- Initialize HUD UI & Wire to Engine -->
+  <!-- Initialize HUD UI, Paper Trader & Wire to Engine -->
   <script type="module">
     import { UIManager } from './src/ui/uiManager.js';
     import { VoxelRaycaster } from './src/ui/raycaster.js';
     import { createPresetMarketData, BUILTIN_PRESETS } from './src/engine/mockData.js';
+    import { PaperTrader, detectPointValue } from './src/logic/paperTrader.js';
 
     const engine = window.omniEngine;
+    const trader = new PaperTrader(50000, 20);
+    window.omniTrader = trader;
+
+    function fmtMoney(n) {
+      const sign = n < 0 ? '-' : '';
+      return `${sign}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    }
+
+    function renderTraderUI(state) {
+      document.getElementById('pt-equity').textContent = fmtMoney(state.equity);
+      document.getElementById('pt-balance').textContent = fmtMoney(state.balance);
+
+      const upnlEl = document.getElementById('pt-upnl');
+      upnlEl.textContent = `${state.unrealizedPnl >= 0 ? '+' : ''}${fmtMoney(state.unrealizedPnl)}`;
+      upnlEl.className = `stat-val ${state.unrealizedPnl > 0 ? 'bull' : (state.unrealizedPnl < 0 ? 'bear' : '')}`;
+
+      const rpnlEl = document.getElementById('pt-rpnl');
+      rpnlEl.textContent = `${state.realizedPnl >= 0 ? '+' : ''}${fmtMoney(state.realizedPnl)}`;
+      rpnlEl.className = `stat-val ${state.realizedPnl > 0 ? 'bull' : (state.realizedPnl < 0 ? 'bear' : '')}`;
+
+      const posBox = document.getElementById('pt-pos-box');
+      if (state.position) {
+        posBox.style.display = 'flex';
+        const p = state.position;
+        const title = document.getElementById('pt-pos-title');
+        title.textContent = `${p.side.toUpperCase()} ${p.qty} @ ${p.entry.toFixed(2)}`;
+        title.className = p.side === 'long' ? 'bull' : 'bear';
+        document.getElementById('pt-pos-levels').textContent =
+          `SL: ${p.sl != null ? p.sl.toFixed(2) : '--'} | TP: ${p.tp != null ? p.tp.toFixed(2) : '--'}`;
+        engine?.setTradeLines({ entry: p.entry, sl: p.sl, tp: p.tp });
+      } else {
+        posBox.style.display = 'none';
+        engine?.setTradeLines({});
+      }
+
+      const list = document.getElementById('pt-orders-list');
+      list.innerHTML = '';
+      for (const o of state.pendingOrders) {
+        const row = document.createElement('div');
+        row.className = 'order-item';
+        row.innerHTML = `<span class="${o.side === 'long' ? 'bull' : 'bear'}">${o.type.toUpperCase()} ${o.side.toUpperCase()} ${o.qty} @ ${o.price.toFixed(2)}</span>`;
+        const cancelBtn = document.createElement('button');
+        cancelBtn.className = 'hud-btn';
+        cancelBtn.style.cssText = 'padding:1px 5px;font-size:9px;';
+        cancelBtn.textContent = '✕';
+        cancelBtn.addEventListener('click', () => trader.cancelOrder(o.id));
+        row.appendChild(cancelBtn);
+        list.appendChild(row);
+      }
+    }
+
+    trader.onChange(renderTraderUI);
+
+    // Wire Paper Trader UI controls
+    document.getElementById('pt-type').addEventListener('change', (e) => {
+      document.getElementById('pt-price-wrap').style.display = e.target.value === 'market' ? 'none' : 'flex';
+    });
+
+    const syncAccountInputs = () => {
+      const cap = Number(document.getElementById('pt-capital').value) || 50000;
+      const pv = Number(document.getElementById('pt-ptval').value) || 1;
+      trader.setAccountConfig(cap, pv);
+    };
+    document.getElementById('pt-capital').addEventListener('change', syncAccountInputs);
+    document.getElementById('pt-ptval').addEventListener('change', syncAccountInputs);
+    document.getElementById('btn-trade-reset').addEventListener('click', () => {
+      const cap = Number(document.getElementById('pt-capital').value) || 50000;
+      trader.reset(cap);
+    });
+
+    const submitOrder = (side) => {
+      const latest = engine?.getLatestCandle();
+      if (latest) trader.lastPrice = latest.close;
+      trader.placeOrder({
+        side,
+        type: document.getElementById('pt-type').value,
+        qty: document.getElementById('pt-qty').value,
+        price: document.getElementById('pt-price').value,
+        sl: document.getElementById('pt-sl').value,
+        tp: document.getElementById('pt-tp').value
+      });
+    };
+    document.getElementById('btn-buy').addEventListener('click', () => submitOrder('long'));
+    document.getElementById('btn-sell').addEventListener('click', () => submitOrder('short'));
+    document.getElementById('btn-close-pos').addEventListener('click', () => trader.closePosition());
 
     function refreshStats() {
       const stats = engine?.getVisibleStats();
@@ -272,10 +435,21 @@
 
           const voxels = rawVoxels.map((v, id) => ({ ...v, id, normVolume: v.volume / maxV }));
 
-          window.omniUI.setTicker(formatTickerFromFilename(file.name));
+          const tickerLabel = formatTickerFromFilename(file.name);
+          window.omniUI.setTicker(tickerLabel);
+
+          // Auto-detect instrument $/point and always start uploaded CSVs on 1H timeframe
+          const ptVal = detectPointValue(file.name);
+          document.getElementById('pt-ptval').value = ptVal;
+          trader.setAccountConfig(trader.startingBalance, ptVal);
+
+          engine.timeframe = '1h';
+          document.getElementById('tf-select').value = '1h';
           engine.loadMarketData({ candles, voxels, imbalances: [] });
           window.omniUI.resetNavUI(false);
           refreshStats();
+          const latest = engine.getLatestCandle();
+          if (latest) trader.onCandle(latest);
         }
       });
     }
@@ -284,7 +458,12 @@
       onFileUpload: (file) => loadTradingViewCSV(file),
       onPresetChange: (presetId) => {
         const cfg = BUILTIN_PRESETS[presetId];
-        if (cfg) window.omniUI.setTicker(cfg.label);
+        if (cfg) {
+          window.omniUI.setTicker(cfg.label);
+          const ptVal = detectPointValue(cfg.label);
+          document.getElementById('pt-ptval').value = ptVal;
+          trader.setAccountConfig(trader.startingBalance, ptVal);
+        }
         engine?.loadMarketData(createPresetMarketData(presetId));
         window.omniUI.resetNavUI(false);
         refreshStats();
@@ -321,10 +500,13 @@
       document.getElementById('mode-select').value = engine.mode;
       document.getElementById('tf-select').value = engine.timeframe;
       refreshStats();
+      const initCandle = engine.getLatestCandle();
+      if (initCandle) trader.onCandle(initCandle);
 
-      engine.onProgress((pct, ts) => {
+      engine.onProgress((pct, ts, latestCandle) => {
         window.omniUI.setTimelineUI(pct, ts);
         refreshStats();
+        if (latestCandle) trader.onCandle(latestCandle);
       });
       engine.onPlayStateChange((playing) => window.omniUI.setPlayingUI(playing));
       engine.onCinematicChange((active) => window.omniUI.setCinematicUI(active));
@@ -333,13 +515,15 @@
         engine.camera,
         engine.canvas,
         window.omniUI,
-        (hoveredId) => engine.setMeasureTarget(hoveredId)
+        (hoveredId, hitPoint) => engine.setMeasureTarget(hoveredId, hitPoint)
       );
       const target = engine.getRaycastTarget();
       raycaster.setTarget(target.mesh, target.records);
       engine.onRebuild((mesh, records) => {
         raycaster.setTarget(mesh, records);
         refreshStats();
+        const latest = engine.getLatestCandle();
+        if (latest) trader.onCandle(latest);
       });
 
       let frames = 0, fpsTimer = 0;

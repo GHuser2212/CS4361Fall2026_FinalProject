@@ -1,6 +1,6 @@
 // src/engine/sceneManager.js
 // Owner: Javier. Core Three.js scene, InstancedMesh terrain, iFVG zones, 3D VWAP ribbon,
-// volumetric crosshair, GPU volume particles, cinematic tour, and right-edge history clipping.
+// OHLC-snapping volumetric crosshair, GPU volume particles, 3D trade lines, and right-edge clipping.
 import * as THREE from '../../js/three.module.js';
 import { OrbitControls } from '../../js/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from '../../js/renderers/CSS2DRenderer.js';
@@ -81,8 +81,12 @@ export class SceneManager {
     this.levelsGroup = new THREE.Group();
     this.vwapGroup = new THREE.Group();
     this.particleGroup = new THREE.Group();
+    this.tradeLinesGroup = new THREE.Group();
 
-    this.dataRoot.add(this.candleGroup, this.heatmapGroup, this.levelsGroup, this.vwapGroup, this.particleGroup);
+    this.dataRoot.add(
+      this.candleGroup, this.heatmapGroup, this.levelsGroup,
+      this.vwapGroup, this.particleGroup, this.tradeLinesGroup
+    );
     this.dataRoot.add(this.terrainGroup, this.fvgGroup, this.priceGroup, this.priceAxis, this.timeAxis);
     this.scene.add(this.dataRoot);
 
@@ -99,6 +103,7 @@ export class SceneManager {
     this.laser = createLaser();
     this.scene.add(this.laser.mesh, this.laser.label);
     this._measureIdx = -1;
+    this._measureHitPoint = null;
     this._setupKeyboard();
 
     this.voxelMesh = null;
@@ -185,6 +190,13 @@ export class SceneManager {
     return this.getRaycastTarget().mesh;
   }
 
+  getLatestCandle() {
+    if (!this.candles?.length) return null;
+    const k = Math.max(1, Math.min(this.numCols, Math.floor(this.revealCols + 1e-6)));
+    const nc = this._candleStart ? this._candleStart[k] : this.candles.length;
+    return nc > 0 ? this.candles[nc - 1] : null;
+  }
+
   getVisibleStats() {
     if (!this.candles?.length) return null;
     const k = Math.max(1, Math.min(this.numCols, Math.floor(this.revealCols + 1e-6)));
@@ -223,6 +235,49 @@ export class SceneManager {
       activeFVGs,
       voxelCount: this.colStart[k] ?? this.voxels.length
     };
+  }
+
+  /** Draws 3D horizontal lines on the chart for active Entry, Stop Loss, and Take Profit. */
+  setTradeLines({ entry, sl, tp } = {}) {
+    for (const o of [...this.tradeLinesGroup.children]) {
+      this.tradeLinesGroup.remove(o);
+      o.geometry?.dispose();
+      o.material?.dispose();
+      o.element?.remove();
+    }
+    if (!this.priceToY || !this.numCols) return;
+
+    const width = this._chartWidth;
+    const addLine = (price, color, labelText) => {
+      if (price == null || Number.isNaN(price)) return;
+      const y = this.priceToY(price);
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-this.colW / 2, y, STANDOFF + 2.0),
+        new THREE.Vector3(width, y, STANDOFF + 2.0)
+      ]);
+      const mat = new THREE.LineDashedMaterial({
+        color,
+        dashSize: 1.0,
+        gapSize: 0.5,
+        clippingPlanes: [this._rightClipPlane]
+      });
+      const line = new THREE.Line(geo, mat);
+      line.computeLineDistances();
+      this.tradeLinesGroup.add(line);
+
+      const lbl = makeLabel(`${labelText} ${price.toFixed(2)}`, (this._currentEdgeCol - 0.5) * this.colW, y, STANDOFF + 2.2, 'right');
+      Object.assign(lbl.element.style, {
+        color: '#05080f',
+        background: `#${new THREE.Color(color).getHexString()}`,
+        padding: '1px 5px',
+        fontWeight: '700'
+      });
+      this.tradeLinesGroup.add(lbl);
+    };
+
+    if (entry != null) addLine(entry, 0x00f0ff, 'ENTRY');
+    if (sl != null) addLine(sl, 0xff2a5f, 'SL');
+    if (tp != null) addLine(tp, 0x00ff9d, 'TP');
   }
 
   // -------------------------------------------------------------- modes
@@ -273,7 +328,6 @@ export class SceneManager {
     this._applyMode();
   }
 
-  // Glowing 3D VWAP Ribbon floating in front of the candles
   _buildVWAPRibbon(candles) {
     this.vwapGroup.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
     this.vwapGroup.clear();
@@ -398,7 +452,6 @@ export class SceneManager {
     this._currentEdgeCol = edgeCol;
     this._updateVolumeProfile(this.colStart[k], (Math.max(k, 1) - 0.5) * this.colW);
 
-    // FVGs & reactive iFVG flip
     for (const box of this.fvgGroup.children) {
       const g = box.userData.fvg;
       box.visible = k > g.endX;
@@ -446,7 +499,7 @@ export class SceneManager {
 
     const ts = last ? last.timestamp : '';
     const pct = this.getProgress();
-    for (const fn of this._listeners.progress) fn(pct, ts);
+    for (const fn of this._listeners.progress) fn(pct, ts, last);
   }
 
   _stepPlayback(dt) {
@@ -454,7 +507,6 @@ export class SceneManager {
     this.revealCols += dt * (this.numCols / REPLAY_SECONDS) * this.playbackSpeed;
     if (this.revealCols >= this.numCols) {
       if (this.cinematic) {
-        // In Cinematic Tour mode, smoothly loop from the start
         this.revealCols = 1;
         this._applyReveal();
         return;
@@ -493,7 +545,7 @@ export class SceneManager {
     this._placeOrb(full.x, partial.close);
   }
 
-  // ------------------------------------------------- orb / laser / crosshair / keyboard
+  // ------------------------------------------------- orb / laser / OHLC crosshair / keyboard
 
   _placeOrb(col, price) {
     this.orb.group.position.set(col * this.colW, this.priceToY(price), STANDOFF + CANDLE_MAX_DEPTH * 0.55);
@@ -502,8 +554,9 @@ export class SceneManager {
     this._orbPrice = price;
   }
 
-  setMeasureTarget(index) {
+  setMeasureTarget(index, hitPoint = null) {
     this._measureIdx = index == null ? -1 : index;
+    this._measureHitPoint = hitPoint ? hitPoint.clone() : null;
   }
 
   _updateMeasure() {
@@ -519,11 +572,35 @@ export class SceneManager {
       this.crosshair.hide();
       return;
     }
-    const price = this.mode === 'candle' ? rec.close : rec.price;
+
+    let price = this.mode === 'candle' ? rec.close : rec.price;
+    let snapTag = '';
+
+    // Snap crosshair & laser to the nearest of Open, High, Low, Close on the hovered candle
+    if (this.mode === 'candle' && this._measureHitPoint) {
+      const localHit = this.dataRoot.worldToLocal(this._measureHitPoint.clone());
+      const levels = [
+        { tag: 'H', p: rec.high },
+        { tag: 'L', p: rec.low },
+        { tag: 'O', p: rec.open },
+        { tag: 'C', p: rec.close },
+      ];
+      let best = levels[3];
+      let bestDist = Infinity;
+      for (const lv of levels) {
+        const d = Math.abs(this.priceToY(lv.p) - localHit.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = lv;
+        }
+      }
+      price = best.p;
+      snapTag = `${best.tag} ${price.toFixed(2)} · `;
+    }
+
     const localX = rec.x * this.colW;
     const localY = this.priceToY(price);
 
-    // Snap 3D volumetric crosshair to the hovered bar
     const visibleWidth = (this._currentEdgeCol || this.numCols) * this.colW;
     this.crosshair.setAt(localX, localY, visibleWidth, this._chartHeight, MAX_DEPTH * 0.9);
 
@@ -533,7 +610,7 @@ export class SceneManager {
     const bars = this._orbCol - rec.x;
     const mins = bars * TF_MINUTES[this.timeframe];
     const ago = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
-    const text = `${move >= 0 ? '+' : ''}${move.toFixed(2)} pts \u00b7 ${bars} bars (${ago}) ago`;
+    const text = `${snapTag}${move >= 0 ? '+' : ''}${move.toFixed(2)} pts \u00b7 ${bars} bars (${ago})`;
     this.laser.aim(from, to, text, move >= 0 ? '#00ff9d' : '#ff2a5f');
   }
 
@@ -959,7 +1036,6 @@ export class SceneManager {
       }
     }
 
-    // Cinematic Tour smooth figure-8 orbital camera arc
     if (this.cinematic) {
       this._cinematicTime += dt;
       const dist = this._baseZoomDist || 120;
